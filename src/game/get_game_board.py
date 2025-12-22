@@ -255,7 +255,16 @@ def get_game_board(game_version="4x4", save_debug=False):
     pixeldata = Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image))
     
     import PIL.Image
-    screenshot = PIL.Image.frombytes('RGBA', (width, height), pixeldata, 'raw', 'BGRA')
+    # Respect bytes-per-row padding to avoid visual tearing artifacts
+    screenshot = PIL.Image.frombuffer(
+        'RGBA',
+        (width, height),
+        bytes(pixeldata),
+        'raw',
+        'BGRA',
+        bytesperrow,
+        1
+    )
     
     # If it's an anagram mode, crop out the padding after capturing
     if game_version.startswith("ANAGRAM"):

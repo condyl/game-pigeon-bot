@@ -62,7 +62,16 @@ def identify_game_version(save_debug=False):
         bytesperrow = Quartz.CGImageGetBytesPerRow(image)
         pixeldata = Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image))
         
-        screenshot = PIL.Image.frombytes('RGBA', (width, height), pixeldata, 'raw', 'BGRA')
+        # Respect bytes-per-row padding to avoid visual tearing artifacts
+        screenshot = PIL.Image.frombuffer(
+            'RGBA',
+            (width, height),
+            bytes(pixeldata),
+            'raw',
+            'BGRA',
+            bytesperrow,
+            1
+        )
         
         # Save debug image only if requested
         if save_debug:
