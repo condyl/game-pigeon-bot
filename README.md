@@ -1,6 +1,6 @@
-# Game Pigeon Word Game Solver
+# Echo
 
-A Python bot that automatically solves word games in Game Pigeon. Supports Word Hunt, Anagrams, and Word Bites.
+Echo is a Python bot that automatically solves word games in Game Pigeon. Supports Word Hunt, Anagrams, and Word Bites.
 
 <img width="292" alt="image" src="https://github.com/user-attachments/assets/235b1f25-21ab-4823-91d9-7d27b928cddf" />
 <img width="297" alt="image" src="https://github.com/user-attachments/assets/ee912181-bda6-47f2-9913-1037050f2d0a" />
@@ -17,7 +17,7 @@ A Python bot that automatically solves word games in Game Pigeon. Supports Word 
 
 1. Clone and install dependencies:
 ```sh
-git clone https://github.com/condyl/game-pigeon-winner.git
+git clone https://github.com/condyl/echo.git
 cd game-pigeon-winner
 pip install -r requirements.txt
 ```
@@ -25,7 +25,7 @@ pip install -r requirements.txt
 ## Usage
 
 1. Mirror your iPhone to your Mac
-2. Open Game Pigeon and start a word game
+2. Open Game Pigeon in iMessage and start a word game
 3. Run the bot with optional arguments:
 ```sh
 # Normal mode - finds all possible words
@@ -44,7 +44,7 @@ python main.py --debug
 ## Project Structure
 
 ```
-game-pigeon-winner/
+echo/
 ├── src/                    # Source code
 │   ├── game/              # Game-specific modules
 │   ├── config/            # Configuration files
