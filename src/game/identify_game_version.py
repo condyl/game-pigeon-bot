@@ -7,6 +7,17 @@ import traceback
 from PIL import Image
 from src.utils.window import find_iphone_window
 
+
+def _count_significant_components(binary_mask, min_area=500):
+    """Count connected components large enough to be real board cells."""
+    num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(binary_mask)
+    if num_labels <= 1:
+        return 0
+
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    return sum(area >= min_area for area in areas)
+
+
 def identify_game_version(save_debug=False):
     """
     Identify which version of the game is being played.
@@ -142,11 +153,12 @@ def identify_game_version(save_debug=False):
         if save_debug:
             cv2.imwrite(os.path.join('debug', 'cropped_mask.png'), cropped_mask)
         
-        # Count cells
+        # Count cells, ignoring tiny artifacts introduced by the mirrored UI.
         inverted_mask = cv2.bitwise_not(cropped_mask)
-        num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(inverted_mask)
-        num_cells = num_labels - 1  # Subtract background component
-        
+        image_area = cropped_mask.shape[0] * cropped_mask.shape[1]
+        min_component_area = max(500, int(image_area * 0.002))
+        num_cells = _count_significant_components(inverted_mask, min_component_area)
+
         print(f"Detected {num_cells} cells in the game board")
         
         # Identify the pattern

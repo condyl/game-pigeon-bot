@@ -1,11 +1,74 @@
 from typing import List, Tuple
 import Quartz
+import cv2
+import numpy as np
+import PIL.Image
 from src.game.word_bites_board import WordBitesBoard, Block, BlockType
 from src.game.word_finder import WordBitesMove
+from src.game.board_detector import (
+    detect_word_hunt_board_rect,
+    get_cached_board_rect,
+    get_default_board_rect,
+    project_image_rect_to_screen_rect,
+    set_cached_board_rect,
+)
 from src.utils.window import find_iphone_window
 from threading import Lock
 import time
 from src.game.word_finder import are_words_related, WordBitesMove
+
+
+def _capture_window_image(window: dict, padding: int = 20) -> Tuple[PIL.Image.Image, Tuple[int, int]]:
+    x = int(window["x"]) + padding
+    y = int(window["y"]) + padding
+    width = int(window["width"]) - (2 * padding)
+    height = int(window["height"]) - (2 * padding)
+
+    region = Quartz.CGRectMake(x, y, width, height)
+    image = Quartz.CGWindowListCreateImage(
+        region,
+        Quartz.kCGWindowListOptionOnScreenOnly,
+        Quartz.kCGNullWindowID,
+        Quartz.kCGWindowImageDefault,
+    )
+
+    image_width = Quartz.CGImageGetWidth(image)
+    image_height = Quartz.CGImageGetHeight(image)
+    bytesperrow = Quartz.CGImageGetBytesPerRow(image)
+    pixeldata = Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image))
+
+    screenshot = PIL.Image.frombuffer(
+        "RGBA",
+        (image_width, image_height),
+        bytes(pixeldata),
+        "raw",
+        "BGRA",
+        bytesperrow,
+        1,
+    )
+
+    return screenshot, (x, y)
+
+
+def _get_word_hunt_board_rect(window: dict, game_version: str) -> Tuple[int, int, int, int]:
+    cached_rect = get_cached_board_rect(game_version, window)
+    if cached_rect is not None:
+        return cached_rect
+
+    screenshot, capture_origin = _capture_window_image(window)
+    image_bgr = cv2.cvtColor(np.array(screenshot), cv2.COLOR_RGBA2BGR)
+    image_rect = detect_word_hunt_board_rect(image_bgr)
+    if image_rect is None:
+        rect = get_default_board_rect(window, game_version)
+    else:
+        capture_size = (
+            int(window["width"]) - 40,
+            int(window["height"]) - 40,
+        )
+        image_size = (image_bgr.shape[1], image_bgr.shape[0])
+        rect = project_image_rect_to_screen_rect(image_rect, capture_origin, capture_size, image_size)
+
+    return set_cached_board_rect(game_version, window, rect)
 
 def get_letter_position(x: int, y: int, game_version: str = "4x4") -> Tuple[int, int]:
     """
@@ -16,21 +79,7 @@ def get_letter_position(x: int, y: int, game_version: str = "4x4") -> Tuple[int,
     if not window:
         raise Exception("iPhone window not found")
     
-    # Match the exact region calculation from get_game_board.py
-    width = window['width']
-    height = window['height']
-    
-    # Use the exact same margins as get_game_board.py
-    if game_version == "4x4":
-        start_y = int(height * 0.47)
-        end_y = int(height * 0.79)
-        start_x = int(width * 0.11)
-        end_x = int(width * 0.89)
-    else:  # "X", "O", "5x5"
-        start_y = int(height * 0.44)
-        end_y = int(height * 0.82)
-        start_x = int(width * 0.06)
-        end_x = int(width * 0.94)
+    start_x, start_y, end_x, end_y = _get_word_hunt_board_rect(window, game_version)
     
     # Calculate board dimensions
     board_width = end_x - start_x
@@ -46,8 +95,8 @@ def get_letter_position(x: int, y: int, game_version: str = "4x4") -> Tuple[int,
     # Swap x and y to match the grid orientation
     # y coordinate determines horizontal position (column)
     # x coordinate determines vertical position (row)
-    screen_x = window['x'] + start_x + (cell_width * y) + (cell_width / 2)
-    screen_y = window['y'] + start_y + (cell_height * x) + (cell_height / 2)
+    screen_x = start_x + (cell_width * y) + (cell_width / 2)
+    screen_y = start_y + (cell_height * x) + (cell_height / 2)
     
     return (int(screen_x), int(screen_y))
 

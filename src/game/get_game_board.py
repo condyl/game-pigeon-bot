@@ -6,10 +6,82 @@ import Quartz
 import easyocr
 import argparse
 from src.game.word_bites_board import WordBitesBoard, Block, BlockType
+from src.game.board_detector import (
+    detect_word_hunt_board_rect,
+    get_default_board_rect,
+    project_image_rect_to_screen_rect,
+    project_screen_rect_to_image_rect,
+    set_cached_board_rect,
+)
 from src.utils.window import find_iphone_window
 
 # Initialize EasyOCR reader globally (it's slow to initialize)
 READER = easyocr.Reader(['en'], gpu=False)
+
+
+def normalize_letter_binary(binary):
+    """Remove border artifacts and center the remaining letter for OCR."""
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary)
+    cleaned = np.zeros_like(binary)
+    height, width = binary.shape[:2]
+    edge_margin = max(3, min(height, width) // 20)
+    min_area = max(20, (height * width) // 200)
+
+    components = []
+    center_x = width / 2
+    center_y = height / 2
+
+    for label in range(1, num_labels):
+        x = stats[label, cv2.CC_STAT_LEFT]
+        y = stats[label, cv2.CC_STAT_TOP]
+        w = stats[label, cv2.CC_STAT_WIDTH]
+        h = stats[label, cv2.CC_STAT_HEIGHT]
+        area = stats[label, cv2.CC_STAT_AREA]
+
+        if area < min_area:
+            continue
+
+        touches_edge = (
+            x <= edge_margin or
+            y <= edge_margin or
+            x + w >= width - edge_margin or
+            y + h >= height - edge_margin
+        )
+        if touches_edge:
+            continue
+
+        component_center_x = x + (w / 2)
+        component_center_y = y + (h / 2)
+        distance_to_center = abs(component_center_x - center_x) + abs(component_center_y - center_y)
+        components.append((distance_to_center, area, label))
+
+    if not components:
+        return binary
+
+    # Keep the largest central components that plausibly belong to the glyph.
+    components.sort(key=lambda item: (item[0], -item[1]))
+    kept_labels = {components[0][2]}
+    primary_area = components[0][1]
+
+    for _, area, label in components[1:]:
+        if area >= primary_area * 0.2:
+            kept_labels.add(label)
+
+    for label in kept_labels:
+        cleaned[labels == label] = 255
+
+    ys, xs = np.where(cleaned > 0)
+    if len(xs) == 0 or len(ys) == 0:
+        return binary
+
+    pad = max(8, min(height, width) // 12)
+    x1 = max(0, xs.min() - pad)
+    y1 = max(0, ys.min() - pad)
+    x2 = min(width, xs.max() + pad + 1)
+    y2 = min(height, ys.max() + pad + 1)
+
+    cropped = cleaned[y1:y2, x1:x2]
+    return cv2.resize(cropped, (binary.shape[1], binary.shape[0]), interpolation=cv2.INTER_NEAREST)
 
 def find_game_board(image, game_version, save_debug=False):
     # Create debug directory if it doesn't exist
@@ -20,18 +92,12 @@ def find_game_board(image, game_version, save_debug=False):
     height, width = opencv_image.shape[:2]
     
     # Define cropping dimensions based on game version
-    if game_version == "4x4":
-        # Original 4x4 dimensions
-        start_y = int(height * 0.47)
-        end_y = int(height * 0.79)
-        start_x = int(width * 0.11)
-        end_x = int(width * 0.89)
-    elif game_version in ["X", "O", "5x5"]:
-        # Larger dimensions for 5x5 grid variants
-        start_y = int(height * 0.45)
-        end_y = int(height * 0.81)  
-        start_x = int(width * 0.06)
-        end_x = int(width * 0.94)
+    if game_version in ["4x4", "X", "O", "5x5"]:
+        # Word Hunt bounds are detected from the live screenshot elsewhere.
+        start_y = 0
+        end_y = height
+        start_x = 0
+        end_x = width
     elif game_version.startswith("ANAGRAM"):
         # Specific dimensions for anagram modes
         if game_version == "ANAGRAM6":
@@ -116,6 +182,7 @@ def process_cell(cell, row, col, cells_folder=None):
         kernel = np.ones((2,2), np.uint8)
         binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
         binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
+        binary = normalize_letter_binary(binary)
         
         # Add padding
         binary = cv2.copyMakeBorder(binary, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=0)
@@ -135,10 +202,11 @@ def process_cell(cell, row, col, cells_folder=None):
                 text = result[0][1].upper()
                 confidence = result[0][2]
                 
-                # Ensure we only take the first character
+                # Border artifacts sometimes prepend a bogus character like I/L/T.
+                # When OCR returns multiple characters, the last one is typically the tile letter.
                 if len(text) > 1:
-                    print(f"Warning: OCR returned multiple characters '{text}' at ({row},{col}), using only first character")
-                    text = text[0]
+                    print(f"Warning: OCR returned multiple characters '{text}' at ({row},{col}), using only last character")
+                    text = text[-1]
                 
                 # Keep track of the highest confidence result
                 if confidence > max_confidence:
@@ -157,8 +225,8 @@ def process_cell(cell, row, col, cells_folder=None):
     if best_result:
         # Ensure we only return a single character
         if len(best_result) > 1:
-            print(f"Warning: Best OCR result has multiple characters '{best_result}' at ({row},{col}), using only first character")
-            best_result = best_result[0]
+            print(f"Warning: Best OCR result has multiple characters '{best_result}' at ({row},{col}), using only last character")
+            best_result = best_result[-1]
         return best_result
     
     print(f"Warning: Failed to detect letter at ({row},{col}), assuming it's an I")
@@ -266,6 +334,30 @@ def get_game_board(game_version="4x4", save_debug=False):
         1
     )
     
+    if game_version in ["4x4", "X", "O", "5x5"]:
+        capture_size = (
+            int(window_bounds['width']) - (2 * padding),
+            int(window_bounds['height']) - (2 * padding),
+        )
+        image_size = (width, height)
+        image_rect = detect_word_hunt_board_rect(
+            cv2.cvtColor(np.array(screenshot), cv2.COLOR_RGBA2BGR),
+        )
+
+        if image_rect is not None:
+            board_rect = project_image_rect_to_screen_rect(image_rect, (x, y), capture_size, image_size)
+        else:
+            board_rect = get_default_board_rect(window_bounds, game_version)
+            image_rect = project_screen_rect_to_image_rect(board_rect, (x, y), capture_size, image_size)
+
+        set_cached_board_rect(game_version, window_bounds, board_rect)
+
+        rel_x1 = max(0, image_rect[0])
+        rel_y1 = max(0, image_rect[1])
+        rel_x2 = min(width, image_rect[2])
+        rel_y2 = min(height, image_rect[3])
+        screenshot = screenshot.crop((rel_x1, rel_y1, rel_x2, rel_y2))
+
     # If it's an anagram mode, crop out the padding after capturing
     if game_version.startswith("ANAGRAM"):
         # Remove padding from all sides
