@@ -483,142 +483,57 @@ def restore_blocks(original_positions: dict, board: WordBitesBoard) -> None:
         move_word_bites_block(current_block, orig_pos[0], orig_pos[1], board)
         time.sleep(0.005)  # Further reduced delay between moves
 
-def execute_word_bites_moves(moves: List[WordBitesMove], board: WordBitesBoard) -> None:
-    """
-    Execute a list of Word Bites moves in order, prioritizing high-scoring words first.
-    
-    The moves are pre-sorted by optimize_word_order to prioritize:
-    1. Words with the highest point values first
-    2. Groups of related words with similar point values (within a 400-point threshold)
-    3. Shorter words before longer words within each group
-    
-    Words that are related (like "think", "thinks", "thinker") with similar scores will be executed
-    back-to-back with shorter delays between them, improving efficiency while still
-    prioritizing the highest-scoring words overall.
-    
-    For related words (e.g., "ICEWORM" and "ICEWORMS"), the function will attempt to build
-    upon the previous word rather than rebuilding the entire word from scratch, which
-    significantly improves efficiency.
-    
-    The function ensures words don't have leading or trailing unrelated letters,
-    so "UNTHINK" and "THINK" would not be considered related despite sharing
-    a common stem.
-    """
-    total_score = 0
+def execute_word_bites_moves(
+    moves: List[WordBitesMove],
+    board: WordBitesBoard,
+    deadline: float | None = None,
+    time_provider=time.time,
+) -> int:
     words_formed = 0
-    failed_words = []
-    
-    # Keep track of the last successfully formed word and its block positions
     last_word = None
-    last_word_blocks = {}  # Maps position -> block
-    
-    # Identify groups of related words
-    i = 0
-    while i < len(moves):
-        # Start a new group with the current word
-        current_word = moves[i].word
-        related_words = [moves[i]]
-        
-        # Look ahead for related words
-        j = i + 1
-        while j < len(moves) and are_words_related(current_word, moves[j].word):
-            related_words.append(moves[j])
-            j += 1
-        
-        # Execute each word in the group
-        for idx, move in enumerate(related_words):
-            # For related words, try to preserve the word formation for the next word
-            preserve_word = (idx < len(related_words) - 1)
-            
-            # Check if we can build upon the previous word
-            if last_word and are_words_related(last_word, move.word):
-                # Try to identify which blocks need to be added to form the new word
-                if move.word.startswith(last_word):
-                    # The new word is an extension of the last word (e.g., "PLAY" -> "PLAYER")
-                    suffix = move.word[len(last_word):]
-                    
-                    # Create a modified move that only includes the new blocks needed
-                    modified_block_moves = []
-                    for block, target_pos in move.block_moves:
-                        # Skip blocks that are already in position from the previous word
-                        if target_pos not in last_word_blocks:
-                            modified_block_moves.append((block, target_pos))
-                    
-                    if modified_block_moves:
-                        # Create a new move with just the blocks we need to add
-                        modified_move = WordBitesMove(move.word, modified_block_moves, move.score)
-                        success = execute_word_bites_move(modified_move, board, preserve_word)
-                    else:
-                        # If no new blocks needed (shouldn't happen), use the original move
-                        success = execute_word_bites_move(move, board, preserve_word)
-                
-                elif last_word.startswith(move.word):
-                    # The new word is a prefix of the last word (e.g., "PLAYER" -> "PLAY")
-                    # This is less common but possible
-                    success = True  # No need to do anything, the word is already formed
-                
+    last_word_blocks = {}
+
+    def expired() -> bool:
+        return deadline is not None and time_provider() >= deadline
+
+    for move in moves:
+        if expired():
+            return words_formed
+
+        if last_word and are_words_related(last_word, move.word):
+            if move.word.startswith(last_word):
+                modified_block_moves = [
+                    (block, target_pos)
+                    for block, target_pos in move.block_moves
+                    if target_pos not in last_word_blocks
+                ]
+                if modified_block_moves:
+                    modified_move = WordBitesMove(move.word, modified_block_moves, move.score, move.is_vertical)
+                    success = execute_word_bites_move(modified_move, board, True)
                 else:
-                    # The words are related but one is not a prefix of the other
-                    # (e.g., "PLAY" -> "PLAYING" where we need to remove 'Y' and add 'YING')
-                    success = execute_word_bites_move(move, board, preserve_word)
+                    success = execute_word_bites_move(move, board, True)
+            elif last_word.startswith(move.word):
+                success = True
             else:
-                # No previous word or words are not related, execute normally
-                success = execute_word_bites_move(move, board, preserve_word)
-            
-            if success:
-                total_score += move.score
-                words_formed += 1
-                
-                # Update the last word and its block positions
-                last_word = move.word
-                last_word_blocks = {}
-                for block, pos in move.block_moves:
-                    # Find the actual block at this position
-                    actual_block = board.get_block_at(pos[0], pos[1])
-                    if actual_block:
-                        last_word_blocks[pos] = actual_block
-                
-                # Use a shorter delay between related words
-                if idx < len(related_words) - 1:  # If not the last word in the group
-                    time.sleep(0.03)  # Further reduced delay between related words
-                else:
-                    time.sleep(0.05)  # Further reduced delay after completing a group
-            else:
-                failed_words.append(move)
-                # If we fail to form a word, wait a bit before trying the next one
-                time.sleep(0.03)  # Further reduced delay after failure
-                # Reset last word tracking since we failed
-                last_word = None
-                last_word_blocks = {}
-        
-        # Move to the next group
-        i = j
-        # Reset last word tracking between unrelated groups
-        last_word = None
-        last_word_blocks = {}
-    
-    # Try the failed words one more time with a different approach
-    if failed_words:
-        for move in failed_words:
-            # Try with a different approach - sort blocks differently
-            # This time sort by distance from current position to target
-            block_moves = []
-            for block, target_pos in move.block_moves:
-                current_pos = block.position
-                distance = abs(current_pos[0] - target_pos[0]) + abs(current_pos[1] - target_pos[1])
-                block_moves.append((block, target_pos, distance))
-            
-            # Sort by distance (closest first)
-            block_moves.sort(key=lambda x: x[2])
-            
-            # Create a new move with reordered blocks
-            reordered_move = WordBitesMove(move.word, [(b, p) for b, p, _ in block_moves], move.score)
-            
-            if execute_word_bites_move(reordered_move, board, False):
-                total_score += move.score
-                words_formed += 1
-            
-            time.sleep(0.001)  # Further reduced delay after retry
+                success = execute_word_bites_move(move, board, True)
+        else:
+            success = execute_word_bites_move(move, board, True)
+
+        if success:
+            words_formed += 1
+            last_word = move.word
+            last_word_blocks = {}
+            for _, pos in move.block_moves:
+                actual_block = board.get_block_at(pos[0], pos[1])
+                if actual_block:
+                    last_word_blocks[pos] = actual_block
+            time.sleep(0.01)
+        else:
+            time.sleep(0.01)
+            last_word = None
+            last_word_blocks = {}
+
+    return words_formed
 
 def draw_word(path: List[Tuple[int, int]], game_version: str = "4x4"):
     """Draw a word by dragging the mouse through the given path."""

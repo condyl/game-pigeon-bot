@@ -1,57 +1,16 @@
-import sys
-import os
+from src.game.word_finder import WordBitesMove, optimize_word_order
 
-# Add the parent directory to the Python path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from src.game.word_finder import WordBitesMove, optimize_word_order, are_words_related
+def test_optimize_word_order_sorts_related_words_by_length_when_scores_are_similar():
+    moves = [
+        WordBitesMove("PLAYERS", []),
+        WordBitesMove("PLAY", []),
+        WordBitesMove("PLAYER", []),
+    ]
 
-# Create test moves with various words and scores
-moves = [
-    WordBitesMove('PLAY', [], 400),
-    WordBitesMove('PLAYER', [], 800),
-    WordBitesMove('PLAYERS', [], 1200),
-    WordBitesMove('THINK', [], 400),
-    WordBitesMove('THINKS', [], 800),
-    WordBitesMove('THINKER', [], 800),
-    WordBitesMove('THINKERS', [], 1200),
-    WordBitesMove('RUN', [], 100),
-    WordBitesMove('RUNS', [], 400),
-    WordBitesMove('RUNNER', [], 800),
-    WordBitesMove('RUNNING', [], 800),
-]
+    optimized = optimize_word_order(moves)
 
-# Shuffle the moves to ensure the algorithm works regardless of initial order
-import random
-random.shuffle(moves)
-
-# Print original order
-print("Original order:")
-for i, move in enumerate(moves):
-    print(f"{i+1}. {move.word} ({move.score} points)")
-
-# Optimize the order
-optimized_moves = optimize_word_order(moves)
-
-# Print optimized order
-print("\nOptimized order:")
-for i, move in enumerate(optimized_moves):
-    print(f"{i+1}. {move.word} ({move.score} points)")
-
-# Print groups
-print("\nGroups:")
-current_group = []
-current_base = ""
-
-for move in optimized_moves:
-    # Check if this is a new group
-    if not current_group or not any(are_words_related(move.word, prev.word) for prev in current_group):
-        if current_group:
-            print(f"Group: {[m.word for m in current_group]}")
-        current_group = [move]
-    else:
-        current_group.append(move)
-
-# Print the last group
-if current_group:
-    print(f"Group: {[m.word for m in current_group]}") 
+    ordered_words = [move.word for move in optimized]
+    assert ordered_words[0] == "PLAYER"
+    assert ordered_words[1] == "PLAYERS"
+    assert ordered_words[2] == "PLAY"

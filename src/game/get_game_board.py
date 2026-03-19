@@ -17,6 +17,7 @@ from src.utils.debug import ensure_debug_dir
 from src.utils.window import find_iphone_window
 
 READER = easyocr.Reader(['en'], gpu=False)
+AMBIGUOUS_I_CHARS = {"M", "V", "W", "U", "L"}
 
 
 def normalize_letter_binary(binary):
@@ -82,6 +83,72 @@ def normalize_letter_binary(binary):
 
     cropped = cleaned[y1:y2, x1:x2]
     return cv2.resize(cropped, (binary.shape[1], binary.shape[0]), interpolation=cv2.INTER_NEAREST)
+
+
+def _extract_primary_component(binary):
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary)
+    if num_labels <= 1:
+        return None
+
+    height, width = binary.shape[:2]
+    center_x = width / 2
+    center_y = height / 2
+    best_label = None
+    best_key = None
+
+    for label in range(1, num_labels):
+        x = stats[label, cv2.CC_STAT_LEFT]
+        y = stats[label, cv2.CC_STAT_TOP]
+        w = stats[label, cv2.CC_STAT_WIDTH]
+        h = stats[label, cv2.CC_STAT_HEIGHT]
+        area = stats[label, cv2.CC_STAT_AREA]
+        if area < max(20, (height * width) // 300):
+            continue
+        distance = abs((x + (w / 2)) - center_x) + abs((y + (h / 2)) - center_y)
+        key = (distance, -area)
+        if best_key is None or key < best_key:
+            best_key = key
+            best_label = label
+
+    if best_label is None:
+        return None
+
+    x = stats[best_label, cv2.CC_STAT_LEFT]
+    y = stats[best_label, cv2.CC_STAT_TOP]
+    w = stats[best_label, cv2.CC_STAT_WIDTH]
+    h = stats[best_label, cv2.CC_STAT_HEIGHT]
+    area = stats[best_label, cv2.CC_STAT_AREA]
+    mask = (labels == best_label).astype(np.uint8) * 255
+    return {"x": x, "y": y, "w": w, "h": h, "area": area, "mask": mask}
+
+
+def _is_likely_i(gray):
+    binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1]
+    component = _extract_primary_component(binary)
+    if component is None:
+        return False
+
+    width = max(component["w"], 1)
+    height = max(component["h"], 1)
+    aspect_ratio = height / width
+    fill_ratio = component["area"] / (width * height)
+    if aspect_ratio < 3.2 or fill_ratio < 0.55:
+        return False
+
+    component_mask = component["mask"][component["y"] : component["y"] + component["h"], component["x"] : component["x"] + component["w"]]
+    row_counts = np.count_nonzero(component_mask > 0, axis=1)
+    top_width = np.median(row_counts[: max(1, len(row_counts) // 5)])
+    middle_start = len(row_counts) // 3
+    middle_end = max(middle_start + 1, len(row_counts) - middle_start)
+    middle_width = np.median(row_counts[middle_start:middle_end])
+    bottom_width = np.median(row_counts[-max(1, len(row_counts) // 5) :])
+
+    if middle_width == 0:
+        return False
+
+    top_ratio = top_width / middle_width
+    bottom_ratio = bottom_width / middle_width
+    return 0.65 <= top_ratio <= 1.35 and 0.65 <= bottom_ratio <= 1.35
 
 def find_game_board(image, game_version, save_debug=False):
     if save_debug:
@@ -153,6 +220,7 @@ def process_cell(cell, row, col, cells_folder=None):
     
     # Resize to a larger size for better OCR
     gray = cv2.resize(gray, (200, 200))
+    likely_i = _is_likely_i(gray)
     
     # Apply adaptive histogram equalization
     clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(4,4))
@@ -211,6 +279,9 @@ def process_cell(cell, row, col, cells_folder=None):
                 if confidence > max_confidence:
                     max_confidence = confidence
                     best_result = text
+
+                if likely_i and text in AMBIGUOUS_I_CHARS and confidence < 0.8:
+                    return 'I'
                 
                 # If we get a high confidence result, return immediately
                 if confidence > 0.8:
@@ -226,8 +297,13 @@ def process_cell(cell, row, col, cells_folder=None):
         if len(best_result) > 1:
             print(f"Warning: Best OCR result has multiple characters '{best_result}' at ({row},{col}), using only last character")
             best_result = best_result[-1]
+        if likely_i and best_result in AMBIGUOUS_I_CHARS:
+            return 'I'
         return best_result
     
+    if likely_i:
+        return 'I'
+
     print(f"Warning: Failed to detect letter at ({row},{col}), assuming it's an I")
     return 'I'  # Default to I instead of '?' when recognition fails
 
