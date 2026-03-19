@@ -47,10 +47,4 @@ def focus_and_click_start():
     for y_ratio in [0.62, 0.66, 0.70]:
         click_point(target_x, window['y'] + (window['height'] * y_ratio))
         time.sleep(0.12)
-        
     return True
-
-if __name__ == "__main__":
-    # Test the function
-    print("Testing start button position...")
-    focus_and_click_start() 

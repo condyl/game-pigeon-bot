@@ -1,10 +1,10 @@
+import time
 from typing import List, Tuple
-import Quartz
+
 import cv2
 import numpy as np
+import Quartz
 import PIL.Image
-from src.game.word_bites_board import WordBitesBoard, Block, BlockType
-from src.game.word_finder import WordBitesMove
 from src.game.board_detector import (
     detect_word_hunt_board_rect,
     get_cached_board_rect,
@@ -12,10 +12,9 @@ from src.game.board_detector import (
     project_image_rect_to_screen_rect,
     set_cached_board_rect,
 )
+from src.game.word_bites_board import Block, BlockType, WordBitesBoard
+from src.game.word_finder import WordBitesMove, are_words_related
 from src.utils.window import find_iphone_window
-from threading import Lock
-import time
-from src.game.word_finder import are_words_related, WordBitesMove
 
 
 def _capture_window_image(window: dict, padding: int = 20) -> Tuple[PIL.Image.Image, Tuple[int, int]]:

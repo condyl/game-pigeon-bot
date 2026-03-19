@@ -1,11 +1,10 @@
 import os
 import time
-import numpy as np
 import cv2
-import Quartz
 import easyocr
-import argparse
-from src.game.word_bites_board import WordBitesBoard, Block, BlockType
+import numpy as np
+import Quartz
+
 from src.game.board_detector import (
     detect_word_hunt_board_rect,
     get_default_board_rect,
@@ -13,9 +12,10 @@ from src.game.board_detector import (
     project_screen_rect_to_image_rect,
     set_cached_board_rect,
 )
+from src.game.word_bites_board import Block, BlockType, WordBitesBoard
+from src.utils.debug import ensure_debug_dir
 from src.utils.window import find_iphone_window
 
-# Initialize EasyOCR reader globally (it's slow to initialize)
 READER = easyocr.Reader(['en'], gpu=False)
 
 
@@ -84,9 +84,8 @@ def normalize_letter_binary(binary):
     return cv2.resize(cropped, (binary.shape[1], binary.shape[0]), interpolation=cv2.INTER_NEAREST)
 
 def find_game_board(image, game_version, save_debug=False):
-    # Create debug directory if it doesn't exist
-    if save_debug and not os.path.exists('debug'):
-        os.makedirs('debug')
+    if save_debug:
+        ensure_debug_dir()
         
     opencv_image = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
     height, width = opencv_image.shape[:2]
@@ -139,7 +138,7 @@ def find_game_board(image, game_version, save_debug=False):
     # Save cropped image with timestamp only if requested
     if save_debug:
         timestamp = time.strftime("%Y%m%d-%H%M%S")
-        cv2.imwrite(f'debug/board_{timestamp}.png', cropped)
+        cv2.imwrite(os.path.join(ensure_debug_dir(), f"board_{timestamp}.png"), cropped)
     
     return cropped
 
@@ -374,10 +373,6 @@ def get_game_board(game_version="4x4", save_debug=False):
     if board_image is None:
         return None
         
-    # Create debug directory if it doesn't exist
-    if save_debug and not os.path.exists('debug'):
-        os.makedirs('debug')
-    
     # Get dimensions and process cells
     height, width = board_image.shape[:2]
     print(f"\nProcessing {game_version} board ({width}x{height})")
@@ -393,9 +388,7 @@ def get_game_board(game_version="4x4", save_debug=False):
         
         # Create timestamped folder for this board's cells
         timestamp = time.strftime("%Y%m%d-%H%M%S")
-        cells_folder = f'debug/cells_{timestamp}' if save_debug else None
-        if save_debug and not os.path.exists(cells_folder):
-            os.makedirs(cells_folder)
+        cells_folder = ensure_debug_dir(f"cells_{timestamp}") if save_debug else None
         
         # Create a copy of the image for grid lines
         debug_image = board_image.copy()
@@ -477,9 +470,7 @@ def get_game_board(game_version="4x4", save_debug=False):
             # Save the cell with margins only if debug is enabled
             if save_debug:
                 timestamp = time.strftime("%Y%m%d-%H%M%S")
-                cells_folder = f'debug/cells_{timestamp}'
-                if not os.path.exists(cells_folder):
-                    os.makedirs(cells_folder)
+                cells_folder = ensure_debug_dir(f"cells_{timestamp}")
                 cv2.imwrite(f'{cells_folder}/cell_0_{j}_margins.png', cell)
             
             # Process the cell
@@ -497,9 +488,7 @@ def get_game_board(game_version="4x4", save_debug=False):
         
         # Create timestamped folder for this board's cells only if debug is enabled
         timestamp = time.strftime("%Y%m%d-%H%M%S")
-        cells_folder = f'debug/cells_{timestamp}' if save_debug else None
-        if save_debug and not os.path.exists(cells_folder):
-            os.makedirs(cells_folder)
+        cells_folder = ensure_debug_dir(f"cells_{timestamp}") if save_debug else None
         
         # Determine grid size based on game version
         if game_version == "4x4":
@@ -539,39 +528,3 @@ def get_game_board(game_version="4x4", save_debug=False):
             grid.append(row)
         
         return grid
-
-if __name__ == "__main__":
-    # Set up argument parser
-    parser = argparse.ArgumentParser(description='Debug game board detection')
-    parser.add_argument('--version', type=str, default="4x4",
-                      help='Game version (4x4, 5x5, X, O, ANAGRAM6, ANAGRAM7)')
-    parser.add_argument('--continuous', action='store_true',
-                      help='Continuously capture boards until interrupted')
-    
-    args = parser.parse_args()
-    
-    def run_detection():
-        print(f"\nDetecting game board for version: {args.version}")
-        board = get_game_board(args.version)
-        
-        if board is None:
-            print("Failed to detect game board - is the iPhone window visible?")
-            return
-        
-        print("\nDetected board:")
-        for row in board:
-            print(' '.join(row))
-        print("\nCheck the debug folder for captured images")
-    
-    try:
-        if args.continuous:
-            print("Press Ctrl+C to stop continuous detection")
-            while True:
-                run_detection()
-                time.sleep(2)  # Wait 2 seconds between captures
-        else:
-            run_detection()
-    except KeyboardInterrupt:
-        print("\nDetection stopped by user")
-    except Exception as e:
-        print(f"\nError occurred: {e}")

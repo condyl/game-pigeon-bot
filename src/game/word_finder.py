@@ -1,10 +1,10 @@
-from typing import List, Set, Tuple, Dict, Optional
-from src.config.config import WORD_SCORES, WORD_LIST_PATH
-from src.game.word_bites_board import WordBitesBoard, Block, BlockType
-from dataclasses import dataclass
 from copy import deepcopy
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Set, Tuple
 
-# Cache for prefix sets
+from src.config.config import WORD_LIST_PATH, WORD_SCORES
+from src.game.word_bites_board import Block, BlockType, WordBitesBoard
+
 _prefix_cache = {}
 
 def get_prefix_set(valid_words):
@@ -19,17 +19,11 @@ def get_prefix_set(valid_words):
     return _prefix_cache[cache_key]
 
 def load_word_lists() -> Set[str]:
-    """Load the filtered Collins word list into a set of valid words."""
-    all_words = set()
-    
     try:
-        with open(WORD_LIST_PATH, 'r', encoding='utf-8') as f:  # Use path from config
-            words = f.read().splitlines()
-            all_words.update(w.upper() for w in words)  # Convert to uppercase
-    except FileNotFoundError:
-        raise FileNotFoundError(f"Could not find word list file. Please ensure '{WORD_LIST_PATH}' exists.")
-    
-    return all_words
+        with open(WORD_LIST_PATH, "r", encoding="utf-8") as file:
+            return {word.upper() for word in file.read().splitlines()}
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Could not find word list file. Please ensure '{WORD_LIST_PATH}' exists.") from exc
 
 def get_empty_cells(game_version: str) -> Set[Tuple[int, int]]:
     """Return set of coordinates for empty cells based on game version."""
@@ -38,20 +32,6 @@ def get_empty_cells(game_version: str) -> Set[Tuple[int, int]]:
     elif game_version == "O":
         return {(0,0), (0,4), (2,2), (4,0), (4,4)}
     return set()
-
-def get_neighbors(x: int, y: int, board_size: int, empty_cells: Set[Tuple[int, int]]) -> List[Tuple[int, int]]:
-    """Get all valid neighboring positions (including diagonals), excluding empty cells."""
-    neighbors = []
-    for dx in [-1, 0, 1]:
-        for dy in [-1, 0, 1]:
-            if dx == 0 and dy == 0:
-                continue
-            new_x, new_y = x + dx, y + dy
-            if (0 <= new_x < board_size and 
-                0 <= new_y < board_size and 
-                (new_x, new_y) not in empty_cells):
-                neighbors.append((new_x, new_y))
-    return neighbors
 
 def find_words(board: List[List[str]], game_version: str = "4x4", min_length: int = 3):
     """
@@ -108,30 +88,19 @@ def find_words(board: List[List[str]], game_version: str = "4x4", min_length: in
                 yield from dfs(x, y, "", [(x, y)], visited)
 
 def calculate_score(words: dict[str, List[Tuple[int, int]]]) -> int:
-    """Calculate total score based on word lengths."""
-    score = 0
-    for word in words:
-        length = len(word)
-        if length in WORD_SCORES:
-            score += WORD_SCORES[length]
-        else:
-            score += 400 * (length - 2)  # Standard scoring formula for longer words
-    return score
+    return sum(get_word_score(word) for word in words)
 
-def print_found_words(words: dict[str, List[Tuple[int, int]]]):
-    """Print found words sorted by length and alphabetically."""
-    sorted_words = sorted(words.keys(), key=lambda x: (len(x), x))
-    
-    print("\nFound Words:")
-    current_length = 0
-    for word in sorted_words:
-        if len(word) != current_length:
-            current_length = len(word)
-            print(f"\n{current_length} letters:")
-        print(f"{word} {words[word]}")
-    
-    print(f"\nTotal words found: {len(words)}")
-    print(f"Total score: {calculate_score(words)}")
+
+def get_word_score(word: str) -> int:
+    length = len(word)
+    return WORD_SCORES.get(length, 400 * (length - 2))
+
+
+def summarize_lengths(lengths) -> dict[int, int]:
+    summary = {}
+    for length in lengths:
+        summary[length] = summary.get(length, 0) + 1
+    return summary
 
 def find_anagrams(board: List[List[str]], min_length: int = 3) -> dict[str, str]:
     """
@@ -172,43 +141,15 @@ def find_anagrams(board: List[List[str]], min_length: int = 3) -> dict[str, str]
     
     return found_words
 
-def print_anagram_words(words: dict[str, str]):
-    """Print found anagram words sorted by length and alphabetically."""
-    sorted_words = sorted(words.keys(), key=lambda x: (len(x), x))
-    
-    print("\nFound Anagram Words:")
-    current_length = 0
-    for word in sorted_words:
-        if len(word) != current_length:
-            current_length = len(word)
-            print(f"\n{current_length} letters:")
-        print(word)
-    
-    print(f"\nTotal words found: {len(words)}")
-    print(f"Total score: {calculate_score(words)}")
-
 @dataclass
 class WordBitesMove:
-    """Represents a move in Word Bites - which blocks to move where to form a word"""
     word: str
-    block_moves: List[Tuple[Block, Tuple[int, int]]]  # List of (block, target_position) pairs
+    block_moves: List[Tuple[Block, Tuple[int, int]]]
     score: int = 0
     is_vertical: bool = False
 
     def __post_init__(self):
-        # Calculate score based on word length
-        length = len(self.word)
-        if length in WORD_SCORES:
-            self.score = WORD_SCORES[length]
-        else:
-            # For words longer than 9 letters (if any), use the pattern of +400 points per letter
-            # The pattern from the provided scores is:
-            # 7->8: +400 points
-            # 8->9: +400 points
-            self.score = 2600 + 400 * (length - 9)  # Base on 9-letter score
-        
-        # Note: We keep the is_vertical flag for prioritization in the search order
-        # but no longer add bonus points for vertical words
+        self.score = get_word_score(self.word)
 
 def are_words_related(word1: str, word2: str) -> bool:
     """
@@ -636,69 +577,3 @@ def find_word_bites_words(board: WordBitesBoard, min_length: int = 3):
                     move = WordBitesMove(word, moves, is_vertical=False)  # Mark as horizontal
                     found_words.add(word)
                     yield move
-
-def print_word_bites_moves(moves: List[WordBitesMove]):
-    """Print found Word Bites words sorted by length and alphabetically."""
-    if not moves:
-        print("\nNo valid words found")
-        return
-        
-    print("\nFound Word Bites Words:")
-    current_length = 0
-    total_score = 0
-    
-    for move in moves:
-        if len(move.word) != current_length:
-            current_length = len(move.word)
-            print(f"\n{current_length} letters:")
-        
-        # Print just the word and score
-        print(f"{move.word} ({move.score} points)")
-        total_score += move.score
-    
-    print(f"\nTotal words found: {len(moves)}")
-    print(f"Total possible score: {total_score}")
-
-def move_block(self, from_row: int, from_col: int, to_row: int, to_col: int) -> bool:
-    """
-    Move a block from one position to another.
-    Returns True if successful, False if move is invalid.
-    """
-    block = self.get_block_at(from_row, from_col)
-    if not block:
-        return False
-        
-    if block.position != (from_row, from_col):
-        return False
-        
-    # Remove from old positions first
-    old_positions = block.get_all_positions()
-    for old_row, old_col in old_positions:
-        self.grid[old_row][old_col] = None
-    self.blocks.remove(block)
-        
-    # Check if new position is valid
-    new_block = block.move_to(to_row, to_col)
-    new_positions = new_block.get_all_positions()
-    
-    # Verify all new positions are within bounds and empty
-    for new_row, new_col in new_positions:
-        if not (0 <= new_row < self.ROWS and 0 <= new_col < self.COLS):
-            # Restore block to original position
-            for pos_row, pos_col in old_positions:
-                self.grid[pos_row][pos_col] = block
-            self.blocks.append(block)
-            return False
-        if self.grid[new_row][new_col] is not None:
-            # Restore block to original position
-            for pos_row, pos_col in old_positions:
-                self.grid[pos_row][pos_col] = block
-            self.blocks.append(block)
-            return False
-    
-    # Add to new positions
-    for new_row, new_col in new_positions:
-        self.grid[new_row][new_col] = new_block
-    self.blocks.append(new_block)
-        
-    return True 

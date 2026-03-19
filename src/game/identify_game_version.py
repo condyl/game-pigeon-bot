@@ -4,7 +4,7 @@ import numpy as np
 import os
 import PIL.Image
 import traceback
-from PIL import Image
+from src.utils.debug import ensure_debug_dir
 from src.utils.window import find_iphone_window
 
 
@@ -29,9 +29,8 @@ def identify_game_version(save_debug=False):
         str: The game version ("4x4", "X", "O", "ANAGRAM6", "ANAGRAM7", or "WORD_BITES")
     """
     try:
-        # Create debug directory if it doesn't exist
-        if save_debug and not os.path.exists('debug'):
-            os.makedirs('debug')
+        if save_debug:
+            ensure_debug_dir()
         
         print("Looking for iPhone window...")
         window_bounds = find_iphone_window()
@@ -86,7 +85,7 @@ def identify_game_version(save_debug=False):
         
         # Save debug image only if requested
         if save_debug:
-            debug_path = os.path.join('debug', 'game_screenshot.png')
+            debug_path = os.path.join(ensure_debug_dir(), 'game_screenshot.png')
             screenshot.save(debug_path)
             print(f"Saved debug screenshot to {debug_path}")
         
@@ -108,9 +107,10 @@ def identify_game_version(save_debug=False):
         
         # Save debug masks only if requested
         if save_debug:
-            cv2.imwrite(os.path.join('debug', 'green_mask.png'), green_mask)
-            cv2.imwrite(os.path.join('debug', 'purple_mask.png'), purple_mask)
-            cv2.imwrite(os.path.join('debug', 'blue_mask.png'), blue_mask)
+            debug_dir = ensure_debug_dir()
+            cv2.imwrite(os.path.join(debug_dir, 'green_mask.png'), green_mask)
+            cv2.imwrite(os.path.join(debug_dir, 'purple_mask.png'), purple_mask)
+            cv2.imwrite(os.path.join(debug_dir, 'blue_mask.png'), blue_mask)
         
         # Check which color has more pixels
         green_pixels = np.sum(green_mask > 0)
@@ -151,7 +151,7 @@ def identify_game_version(save_debug=False):
         
         # Save cropped mask for debugging only if requested
         if save_debug:
-            cv2.imwrite(os.path.join('debug', 'cropped_mask.png'), cropped_mask)
+            cv2.imwrite(os.path.join(ensure_debug_dir(), 'cropped_mask.png'), cropped_mask)
         
         # Count cells, ignoring tiny artifacts introduced by the mirrored UI.
         inverted_mask = cv2.bitwise_not(cropped_mask)
@@ -192,25 +192,3 @@ def identify_game_version(save_debug=False):
         print(f"Error in identify_game_version: {str(e)}")
         print(traceback.format_exc())
         return f"unknown (Error: {str(e)})"
-
-def test_identification(image_path=None):
-    """
-    Test function to verify the identification works
-    """
-    if image_path:
-        # Test with provided image
-        image = cv2.imread(image_path)
-        if image is None:
-            print(f"Error: Could not load image at {image_path}")
-            return
-    
-    # Test live identification
-    version = identify_game_version()
-    print(f"Detected game version: {version}")
-
-if __name__ == "__main__":
-    import sys
-    if len(sys.argv) > 1:
-        test_identification(sys.argv[1])
-    else:
-        test_identification() 

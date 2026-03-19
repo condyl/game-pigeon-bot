@@ -332,26 +332,3 @@ class WordBitesBoard:
     def get_blocks_by_letter(self, letter: str) -> List[Block]:
         """Get all blocks containing the specified letter."""
         return self.letter_to_blocks.get(letter, [])
-
-# Example usage:
-if __name__ == "__main__":
-    # Create a Word Bites board (9x8)
-    board = WordBitesBoard()
-    
-    # Add blocks that should combine
-    blocks = [
-        Block(BlockType.SINGLE, ["S"], (0, 0)),
-        Block(BlockType.SINGLE, ["T"], (0, 1)),  # Should combine with S horizontally
-        Block(BlockType.SINGLE, ["A"], (2, 0)),
-        Block(BlockType.SINGLE, ["B"], (3, 0)),  # Should combine with A vertically
-        Block(BlockType.SINGLE, ["C"], (2, 2)),
-        Block(BlockType.SINGLE, ["D"], (2, 3)),  # Should combine with C horizontally
-        Block(BlockType.SINGLE, ["E"], (4, 4)),  # Should stay single
-    ]
-    
-    for block in blocks:
-        if not board.add_block(block):
-            print(f"Failed to add block at position {block.position}")
-        
-    print("Word Bites board with combined blocks:")
-    print(board) 
