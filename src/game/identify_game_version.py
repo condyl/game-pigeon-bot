@@ -37,23 +37,20 @@ def identify_game_version(save_debug=False):
         if not window_bounds:
             print("No iPhone window found")
             return None
-        
+
         print(f"iPhone window found at: x={window_bounds['x']}, y={window_bounds['y']}, width={window_bounds['width']}, height={window_bounds['height']}")
-            
-        # Capture screenshot using Quartz (macOS)
+
         padding = 20
         x = int(window_bounds['x']) + padding
         y = int(window_bounds['y']) + padding
         width = int(window_bounds['width']) - (2 * padding)
         height = int(window_bounds['height']) - (2 * padding)
-        
-        # Get screen size
+
         screen = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
         screen_height = int(screen.size.height)
-        
+
         print(f"Capturing screenshot at: x={x}, y={y}, width={width}, height={height}")
-        
-        # Create CGImage
+
         region = Quartz.CGRectMake(x, y, width, height)
         image = Quartz.CGWindowListCreateImage(
             region,
@@ -65,14 +62,12 @@ def identify_game_version(save_debug=False):
         if image is None:
             print("Failed to capture screenshot")
             return None
-        
-        # Convert to PIL Image
+
         width = Quartz.CGImageGetWidth(image)
         height = Quartz.CGImageGetHeight(image)
         bytesperrow = Quartz.CGImageGetBytesPerRow(image)
         pixeldata = Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image))
         
-        # Respect bytes-per-row padding to avoid visual tearing artifacts
         screenshot = PIL.Image.frombuffer(
             'RGBA',
             (width, height),
@@ -82,18 +77,15 @@ def identify_game_version(save_debug=False):
             bytesperrow,
             1
         )
-        
-        # Save debug image only if requested
+
         if save_debug:
             debug_path = os.path.join(ensure_debug_dir(), 'game_screenshot.png')
             screenshot.save(debug_path)
             print(f"Saved debug screenshot to {debug_path}")
-        
-        # Convert to OpenCV format and HSV
+
         opencv_image = cv2.cvtColor(np.array(screenshot), cv2.COLOR_RGB2BGR)
         hsv = cv2.cvtColor(opencv_image, cv2.COLOR_BGR2HSV)
-        
-        # Create masks for green, purple, and blue (Word Bites)
+
         lower_green = np.array([40, 40, 40])
         upper_green = np.array([80, 255, 255])
         lower_purple = np.array([120, 20, 40])
@@ -104,69 +96,58 @@ def identify_game_version(save_debug=False):
         green_mask = cv2.inRange(hsv, lower_green, upper_green)
         purple_mask = cv2.inRange(hsv, lower_purple, upper_purple)
         blue_mask = cv2.inRange(hsv, lower_blue, upper_blue)
-        
-        # Save debug masks only if requested
+
         if save_debug:
             debug_dir = ensure_debug_dir()
             cv2.imwrite(os.path.join(debug_dir, 'green_mask.png'), green_mask)
             cv2.imwrite(os.path.join(debug_dir, 'purple_mask.png'), purple_mask)
             cv2.imwrite(os.path.join(debug_dir, 'blue_mask.png'), blue_mask)
-        
-        # Check which color has more pixels
+
         green_pixels = np.sum(green_mask > 0)
         purple_pixels = np.sum(purple_mask > 0)
         blue_pixels = np.sum(blue_mask > 0)
-        
+
         print(f"Color detection: Green pixels: {green_pixels}, Purple pixels: {purple_pixels}, Blue pixels: {blue_pixels}")
-        
-        # If blue is dominant and exceeds a threshold, it's Word Bites
+
         if blue_pixels > max(green_pixels, purple_pixels) and blue_pixels > (width * height * 0.3):
             print("Detected Word Bites based on blue color dominance")
             return 'WORD_BITES'
-        
-        # Choose between green and purple for other games
+
         is_anagram = purple_pixels > green_pixels
         active_mask = purple_mask if is_anagram else green_mask
-        
-        # Crop and process mask
+
         height = active_mask.shape[0]
         if is_anagram:
             print("Processing as potential Anagram game")
-            # Adjust crop region for anagrams
-            crop_start = int(height * 0.75)  # Move crop region lower
-            crop_end = int(height * 0.85)    # Reduce crop height
+            crop_start = int(height * 0.75)
+            crop_end = int(height * 0.85)
             cropped_mask = active_mask[crop_start:crop_end, :]
-            
-            # More aggressive thresholding for anagrams
+
             _, cropped_mask = cv2.threshold(cropped_mask, 100, 255, cv2.THRESH_BINARY)
-            
-            # Use smaller kernel for anagram morphology
-            kernel = np.ones((3,3), np.uint8)
+
+            kernel = np.ones((3, 3), np.uint8)
             cropped_mask = cv2.morphologyEx(cropped_mask, cv2.MORPH_CLOSE, kernel)
             cropped_mask = cv2.morphologyEx(cropped_mask, cv2.MORPH_OPEN, kernel)
         else:
             print("Processing as potential Word Hunt game")
             crop_start = int(height * 0.4)
             cropped_mask = active_mask[crop_start:, :]
-        
-        # Save cropped mask for debugging only if requested
+
         if save_debug:
             cv2.imwrite(os.path.join(ensure_debug_dir(), 'cropped_mask.png'), cropped_mask)
-        
-        # Count cells, ignoring tiny artifacts introduced by the mirrored UI.
+
         inverted_mask = cv2.bitwise_not(cropped_mask)
         image_area = cropped_mask.shape[0] * cropped_mask.shape[1]
         min_component_area = max(500, int(image_area * 0.002))
         num_cells = _count_significant_components(inverted_mask, min_component_area)
 
         print(f"Detected {num_cells} cells in the game board")
-        
-        # Identify the pattern
+
         if is_anagram:
-            if 5 <= num_cells <= 6:  # More lenient detection for ANAGRAM6
+            if 5 <= num_cells <= 6:
                 print("Identified as ANAGRAM6")
                 return 'ANAGRAM6'
-            elif 6 <= num_cells <= 7:  # More lenient detection for ANAGRAM7
+            elif 6 <= num_cells <= 7:
                 print("Identified as ANAGRAM7")
                 return 'ANAGRAM7'
             else:

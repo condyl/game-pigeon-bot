@@ -76,7 +76,6 @@ def detect_word_hunt_board_rect(
 
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
 
-    # The tile faces are consistently bright beige across Word Hunt variants.
     wood_mask = cv2.inRange(
         hsv,
         np.array([5, 20, 120], dtype=np.uint8),
@@ -117,8 +116,6 @@ def detect_word_hunt_board_rect(
         return None
 
     x, y, rect_w, rect_h = best_rect
-    # Keep only a tiny safety margin. Larger padding pulls in the green frame,
-    # which then contaminates the edge cell crops.
     padding = int(min(rect_w, rect_h) * 0.01)
 
     x1 = max(0, x - padding)

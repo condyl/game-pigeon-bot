@@ -45,7 +45,6 @@ def find_words(board: List[List[str]], game_version: str = "4x4", min_length: in
     board_size = len(board)
     empty_cells = get_empty_cells(game_version)
     
-    # Create prefix set for faster lookups
     prefixes = get_prefix_set(valid_words)
     
     def is_valid_prefix(word: str) -> bool:
@@ -54,18 +53,15 @@ def find_words(board: List[List[str]], game_version: str = "4x4", min_length: in
     def dfs(x: int, y: int, current_word: str, path: List[Tuple[int, int]], visited: Set[Tuple[int, int]]):
         current_word += board[x][y].upper()
         
-        # Early termination if this prefix isn't valid
         if not is_valid_prefix(current_word):
             return
         
         if len(current_word) >= min_length and current_word in valid_words:
             yield (current_word, path.copy())
         
-        # Stop exploring if word is too long (longest possible word)
-        if len(current_word) >= 15:  # Adjust this value based on your word list
+        if len(current_word) >= 15:
             return
-            
-        # Get valid neighbors first to avoid unnecessary iterations
+
         neighbors = []
         for dx, dy in [(-1,-1), (-1,0), (-1,1), (0,-1), (0,1), (1,-1), (1,0), (1,1)]:
             new_x, new_y = x + dx, y + dy
@@ -75,15 +71,13 @@ def find_words(board: List[List[str]], game_version: str = "4x4", min_length: in
                 (new_x, new_y) not in visited):
                 neighbors.append((new_x, new_y))
         
-        # Explore valid neighbors
         for next_x, next_y in neighbors:
             visited.add((next_x, next_y))
             path.append((next_x, next_y))
             yield from dfs(next_x, next_y, current_word, path, visited)
             path.pop()
             visited.remove((next_x, next_y))
-    
-    # Start DFS from each non-empty position on the board
+
     for x in range(board_size):
         for y in range(board_size):
             if (x, y) not in empty_cells and board[x][y].strip():
@@ -114,13 +108,10 @@ def find_anagrams(board: List[List[str]], min_length: int = 3) -> dict[str, str]
     Returns:
         Dictionary mapping found words to the letters used
     """
-    valid_words = load_word_lists()
-    
-    # For anagrams, we expect a single row of letters
     if len(board) != 1:
         raise ValueError("Anagram board should be a single row of letters")
-        
-    # Convert board row to string of letters
+
+    valid_words = load_word_lists()
     letters = ''.join(board[0]).replace(' ', '').upper()
     
     letter_counts = {}
@@ -312,28 +303,22 @@ def are_words_related(word1: str, word2: str) -> bool:
     For example, "UNTHINK" and "THINK" would not be considered related despite
     sharing a common stem, because "UNTHINK" has a leading "UN" that changes the meaning.
     """
-    # Early return for identical words
     if word1 == word2:
         return True
-    
-    # Convert to uppercase for consistency only if needed
+
     if not word1.isupper():
         word1 = word1.upper()
     if not word2.isupper():
         word2 = word2.upper()
-    
-    # Early return for length difference > 4 (unlikely to be related)
+
     if abs(len(word1) - len(word2)) > 4:
         return False
-    
-    # Check if one word is a prefix of the other (fast check)
+
     if len(word1) < len(word2):
         return word2.startswith(word1)
     elif len(word2) < len(word1):
         return word1.startswith(word2)
-    
-    # For words of same length, check for common stem
-    # Only consider words related if they both start with the same stem
+
     min_length = min(len(word1), len(word2))
     if min_length >= 3:
         stem_length = min(4, min_length)
@@ -359,20 +344,16 @@ def group_related_words(words_list: List[WordBitesMove]) -> List[List[WordBitesM
     if not words_list:
         return []
     
-    # Create a copy of the list to avoid modifying the original
     remaining_words = words_list.copy()
     word_groups = []
-    
+
     while remaining_words:
-        # Start a new group with the first remaining word
         current_word = remaining_words[0]
         current_group = [current_word]
         remaining_words.remove(current_word)
-        
-        # Find all words related to the current group
+
         i = 0
         while i < len(remaining_words):
-            # Check if this word is related to any word in the current group
             is_related = False
             for group_word in current_group:
                 if are_words_related(group_word.word, remaining_words[i].word):
@@ -384,12 +365,10 @@ def group_related_words(words_list: List[WordBitesMove]) -> List[List[WordBitesM
                 remaining_words.pop(i)
             else:
                 i += 1
-        
-        # Sort words within the group by length (shortest to longest)
+
         current_group.sort(key=lambda m: (len(m.word), m.word))
         word_groups.append(current_group)
-    
-    # Sort groups by average points per word (highest first)
+
     word_groups.sort(key=lambda group: -sum(move.score for move in group) / len(group))
     
     return word_groups
@@ -413,41 +392,31 @@ def optimize_word_order(moves_list: List[WordBitesMove]) -> List[WordBitesMove]:
     if not moves_list:
         return []
     
-    # Define a threshold for considering scores "similar"
-    # Words with scores within this threshold will be grouped if related
     SCORE_THRESHOLD = 400
-    
-    # First, sort all words by score (highest first)
+
     sorted_by_score = sorted(moves_list, key=lambda m: -m.score)
-    
-    # Group words with similar scores that are related
+
     result = []
     i = 0
-    
+
     while i < len(sorted_by_score):
         current_word = sorted_by_score[i]
         current_score = current_word.score
-        
-        # Find all words with similar scores that are related to the current word
+
         related_group = [current_word]
         j = i + 1
-        
+
         while j < len(sorted_by_score):
             next_word = sorted_by_score[j]
-            
-            # If the score difference is within the threshold and words are related
-            if (current_score - next_word.score <= SCORE_THRESHOLD and 
+            if (current_score - next_word.score <= SCORE_THRESHOLD and
                 any(are_words_related(word.word, next_word.word) for word in related_group)):
                 related_group.append(next_word)
                 sorted_by_score.pop(j)
             else:
                 j += 1
-        
-        # Sort words within the group by length (shortest to longest)
-        # For words of the same length, sort alphabetically
+
         related_group.sort(key=lambda m: (len(m.word), m.word))
-        
-        # Add the group to the result
+
         result.extend(related_group)
         i += 1
     

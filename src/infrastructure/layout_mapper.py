@@ -15,23 +15,27 @@ class LayoutMapper:
         return int(screen_x), int(screen_y)
 
     def get_anagram_position(self, index: int, mode: GameMode, window: WindowBounds) -> tuple[int, int]:
+        capture_width = int(window.height * (9 / 19.5))
+        capture_x = window.x + ((window.width - capture_width) // 2)
+        capture_y = window.y
+
         if mode == GameMode.ANAGRAM6:
             start_y = int(window.height * 0.80)
             end_y = int(window.height * 0.85)
-            start_x = int(window.width * 0.03)
-            end_x = int(window.width * 0.97)
+            start_x = int(capture_width * 0.03)
+            end_x = int(capture_width * 0.97)
             num_letters = 6
         else:
             start_y = int(window.height * 0.80)
             end_y = int(window.height * 0.845)
-            start_x = int(window.width * 0.02)
-            end_x = int(window.width * 0.98)
+            start_x = int(capture_width * 0.02)
+            end_x = int(capture_width * 0.98)
             num_letters = 7
         board_width = end_x - start_x
         board_height = end_y - start_y
         letter_width = board_width / num_letters
-        screen_x = window.x + start_x + (letter_width * index) + (letter_width / 2)
-        screen_y = window.y + start_y + (board_height / 2)
+        screen_x = capture_x + start_x + (letter_width * index) + (letter_width / 2)
+        screen_y = capture_y + start_y + (board_height / 2)
         return int(screen_x), int(screen_y)
 
     def get_word_bites_position(self, row: int, col: int, window: WindowBounds) -> tuple[int, int]:

@@ -38,8 +38,6 @@ def focus_and_click_start():
 
     target_x = window['x'] + (window['width'] / 2)
 
-    # Newer iPhones shift the start button slightly lower in the mirrored layout.
-    # Sweep a few candidate rows instead of assuming a single fixed percentage.
     for y_ratio in [0.66, 0.70, 0.74]:
         click_point(target_x, window['y'] + (window['height'] * y_ratio))
         time.sleep(0.12)
