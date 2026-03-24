@@ -1,11 +1,13 @@
-from copy import deepcopy
-from dataclasses import dataclass
-from typing import Dict, List, Optional, Set, Tuple
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from src.config.config import WORD_LIST_PATH, WORD_SCORES
 from src.game.word_bites_board import Block, BlockType, WordBitesBoard
 
 _prefix_cache = {}
+
+INF = 10**9
 
 def get_prefix_set(valid_words):
     """Get or create prefix set for the given words."""
@@ -18,10 +20,11 @@ def get_prefix_set(valid_words):
         _prefix_cache[cache_key] = prefixes
     return _prefix_cache[cache_key]
 
-def load_word_lists() -> Set[str]:
+@lru_cache(maxsize=1)
+def load_word_lists() -> frozenset[str]:
     try:
         with open(WORD_LIST_PATH, "r", encoding="utf-8") as file:
-            return {word.upper() for word in file.read().splitlines()}
+            return frozenset(word.upper() for word in file.read().splitlines())
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"Could not find word list file. Please ensure '{WORD_LIST_PATH}' exists.") from exc
 
@@ -150,6 +153,164 @@ class WordBitesMove:
 
     def __post_init__(self):
         self.score = get_word_score(self.word)
+
+
+@dataclass(slots=True)
+class TrieNode:
+    children: Dict[str, "TrieNode"] = field(default_factory=dict)
+    is_word: bool = False
+    shortest_word_length_from_here: int = INF
+    shortest_extension_length: int = INF
+
+
+@dataclass(frozen=True, slots=True)
+class WordBitesLexicon:
+    root: TrieNode
+    max_length: int
+
+
+@dataclass(frozen=True, slots=True)
+class _BlockState:
+    block: Block
+
+
+@dataclass(frozen=True, slots=True)
+class _PlacementOption:
+    next_node: TrieNode
+    letters: str
+    target_pos: Tuple[int, int]
+    target_mask: int
+
+
+def _annotate_trie(node: TrieNode) -> int:
+    shortest_here = 0 if node.is_word else INF
+    shortest_extension = INF
+    for child in node.children.values():
+        child_shortest = _annotate_trie(child)
+        shortest_here = min(shortest_here, 1 + child_shortest)
+        shortest_extension = min(shortest_extension, 1 + child.shortest_word_length_from_here)
+    node.shortest_word_length_from_here = shortest_here
+    node.shortest_extension_length = shortest_extension
+    return shortest_here
+
+
+@lru_cache(maxsize=None)
+def get_word_bites_lexicon(max_length: int) -> WordBitesLexicon:
+    root = TrieNode()
+    for word in load_word_lists():
+        if not 3 <= len(word) <= max_length:
+            continue
+        node = root
+        for letter in word:
+            node = node.children.setdefault(letter, TrieNode())
+        node.is_word = True
+    _annotate_trie(root)
+    return WordBitesLexicon(root=root, max_length=max_length)
+
+
+def _cell_mask(row: int, col: int, cols: int) -> int:
+    return 1 << (row * cols + col)
+
+
+def _block_mask(block: Block, row: int, col: int, rows: int, cols: int) -> Optional[int]:
+    if not (0 <= row < rows and 0 <= col < cols):
+        return None
+    if block.type == BlockType.SINGLE:
+        return _cell_mask(row, col, cols)
+    if block.type == BlockType.HORIZONTAL:
+        if col + 1 >= cols:
+            return None
+        return _cell_mask(row, col, cols) | _cell_mask(row, col + 1, cols)
+    if row + 1 >= rows:
+        return None
+    return _cell_mask(row, col, cols) | _cell_mask(row + 1, col, cols)
+
+
+def _build_target_mask(block: Block, anchor: Tuple[int, int], rows: int, cols: int) -> Optional[int]:
+    return _block_mask(block, anchor[0], anchor[1], rows, cols)
+
+
+def _iter_candidate_block_indices(letter_masks: Dict[str, int], node: TrieNode, used_mask: int) -> Iterator[int]:
+    candidate_mask = 0
+    for letter in node.children:
+        candidate_mask |= letter_masks.get(letter, 0)
+    candidate_mask &= ~used_mask
+    while candidate_mask:
+        low_bit = candidate_mask & -candidate_mask
+        yield low_bit.bit_length() - 1
+        candidate_mask ^= low_bit
+
+
+def _iter_block_placements(
+    block: Block,
+    node: TrieNode,
+    is_vertical: bool,
+    fixed_index: int,
+    cursor: int,
+    rows: int,
+    cols: int,
+) -> Iterator[_PlacementOption]:
+    if is_vertical:
+        if block.type == BlockType.VERTICAL:
+            first = node.children.get(block.letters[0])
+            if first is not None:
+                second = first.children.get(block.letters[1])
+                if second is not None:
+                    anchor = (cursor, fixed_index)
+                    target_mask = _build_target_mask(block, anchor, rows, cols)
+                    if target_mask is not None:
+                        yield _PlacementOption(second, "".join(block.letters), anchor, target_mask)
+        elif block.type == BlockType.HORIZONTAL:
+            first = node.children.get(block.letters[0])
+            if first is not None:
+                anchor = (cursor, fixed_index)
+                target_mask = _build_target_mask(block, anchor, rows, cols)
+                if target_mask is not None:
+                    yield _PlacementOption(first, block.letters[0], anchor, target_mask)
+            second = node.children.get(block.letters[1])
+            if second is not None:
+                anchor = (cursor, fixed_index - 1)
+                target_mask = _build_target_mask(block, anchor, rows, cols)
+                if target_mask is not None:
+                    yield _PlacementOption(second, block.letters[1], anchor, target_mask)
+        else:
+            next_node = node.children.get(block.letters[0])
+            if next_node is not None:
+                anchor = (cursor, fixed_index)
+                target_mask = _build_target_mask(block, anchor, rows, cols)
+                if target_mask is not None:
+                    yield _PlacementOption(next_node, block.letters[0], anchor, target_mask)
+        return
+
+    if block.type == BlockType.HORIZONTAL:
+        first = node.children.get(block.letters[0])
+        if first is not None:
+            second = first.children.get(block.letters[1])
+            if second is not None:
+                anchor = (fixed_index, cursor)
+                target_mask = _build_target_mask(block, anchor, rows, cols)
+                if target_mask is not None:
+                    yield _PlacementOption(second, "".join(block.letters), anchor, target_mask)
+    elif block.type == BlockType.VERTICAL:
+        first = node.children.get(block.letters[0])
+        if first is not None:
+            anchor = (fixed_index, cursor)
+            target_mask = _build_target_mask(block, anchor, rows, cols)
+            if target_mask is not None:
+                yield _PlacementOption(first, block.letters[0], anchor, target_mask)
+        second = node.children.get(block.letters[1])
+        if second is not None:
+            anchor = (fixed_index - 1, cursor)
+            target_mask = _build_target_mask(block, anchor, rows, cols)
+            if target_mask is not None:
+                yield _PlacementOption(second, block.letters[1], anchor, target_mask)
+    else:
+        next_node = node.children.get(block.letters[0])
+        if next_node is not None:
+            anchor = (fixed_index, cursor)
+            target_mask = _build_target_mask(block, anchor, rows, cols)
+            if target_mask is not None:
+                yield _PlacementOption(next_node, block.letters[0], anchor, target_mask)
 
 def are_words_related(word1: str, word2: str) -> bool:
     """
@@ -320,260 +481,144 @@ def find_word_bites_words(board: WordBitesBoard, min_length: int = 3):
     Yields:
         WordBitesMove objects describing how to form each word, as they are found
     """
-    valid_words = load_word_lists()
-    found_words = set()  # Use set to track unique words
-    
-    # Get all blocks and their letters
     blocks = board.blocks
-    
-    # Create a map of letters to blocks that contain them
-    letter_to_blocks: Dict[str, List[Block]] = {}
-    for block in blocks:
+    if not blocks:
+        return
+
+    max_length = max(board.ROWS, board.COLS)
+    if min_length > max_length:
+        return
+
+    lexicon = get_word_bites_lexicon(max_length)
+    rows = board.ROWS
+    cols = board.COLS
+    block_states: List[_BlockState] = []
+    letter_masks: Dict[str, int] = {}
+    for index, block in enumerate(blocks):
+        block_states.append(_BlockState(block=block))
+        block_bit = 1 << index
         for letter in block.letters:
-            if letter not in letter_to_blocks:
-                letter_to_blocks[letter] = []
-            letter_to_blocks[letter].append(block)
-    
-    def can_place_blocks_horizontally(blocks_to_place: List[Block], row: int, start_col: int, board_copy: WordBitesBoard) -> bool:
-        """Check if we can place the given blocks horizontally starting at the given position"""
-        col = start_col
-        for block in blocks_to_place:
-            # Check if we can move the block to this position
-            if not board_copy.is_valid_position(block, row, col):
+            letter_masks[letter] = letter_masks.get(letter, 0) | block_bit
+
+    found_words: Set[str] = set()
+    capacity_cache: Dict[Tuple[int, bool], int] = {}
+
+    def remaining_block_capacity(used_mask: int, is_vertical: bool) -> int:
+        cache_key = (used_mask, is_vertical)
+        if cache_key in capacity_cache:
+            return capacity_cache[cache_key]
+        capacity = 0
+        for index, state in enumerate(block_states):
+            if used_mask & (1 << index):
+                continue
+            if state.block.type == BlockType.SINGLE:
+                capacity += 1
+            elif is_vertical:
+                capacity += 2 if state.block.type == BlockType.VERTICAL else 1
+            else:
+                capacity += 2 if state.block.type == BlockType.HORIZONTAL else 1
+        capacity_cache[cache_key] = capacity
+        return capacity
+
+    def search_line(
+        fixed_index: int,
+        start_index: int,
+        line_limit: int,
+        is_vertical: bool,
+    ) -> Iterator[WordBitesMove]:
+        if line_limit - start_index < min_length:
+            return
+        dead_states = set()
+
+        def dfs(
+            node: TrieNode,
+            word: str,
+            cursor: int,
+            used_mask: int,
+            occupied_mask: int,
+            moves: List[Tuple[Block, Tuple[int, int]]],
+        ) -> Iterator[WordBitesMove]:
+            state_key = (id(node), cursor, used_mask, occupied_mask)
+            if state_key in dead_states:
                 return False
-            col += 1
-        return True
-    
-    def try_form_word(word: str, row: int, start_col: int, board_copy: WordBitesBoard) -> Optional[List[Tuple[Block, Tuple[int, int]]]]:
-        """Try to form a word horizontally at the given position by moving blocks"""
-        moves = []
-        col = start_col
-        
-        # First check if we have enough space for the word
-        if start_col + len(word) > board_copy.COLS:
-            return None
-        
-        # For each letter in the word
-        i = 0
-        while i < len(word):
-            letter = word[i]
-            # Find a block containing this letter that we haven't used yet
-            available_blocks = [b for b in letter_to_blocks.get(letter, []) 
-                              if not any(b == m[0] for m in moves)]
-            
-            if not available_blocks:
-                return None  # Can't form word - missing required letter
-                
-            # Try each available block
-            placed = False
-            for block in available_blocks:
-                target_pos = None
-                
-                # If it's a horizontal block
-                if block.type == BlockType.HORIZONTAL:
-                    # If this is the first letter of the block
-                    if block.letters[0] == letter:
-                        # Check if we have room for the second letter and it matches
-                        if i + 1 < len(word) and block.letters[1] == word[i + 1]:
-                            target_pos = (row, col)
-                            # Check if both positions are valid
-                            if (col + 1 < board_copy.COLS and 
-                                board_copy.is_valid_position(block, row, col)):
-                                moves.append((block, target_pos))
-                                placed = True
-                                i += 2  # Skip next letter since we used both letters
-                                col += 2  # Skip next position
-                                break
-                    # If this is the second letter of the block
-                    elif block.letters[1] == letter and i > 0 and block.letters[0] == word[i - 1]:
-                        # We can only use this if the previous letter matches and wasn't placed yet
-                        if not moves or moves[-1][0] != block:
-                            target_pos = (row, col - 1)  # Position block one space left
-                            if (col > 0 and 
-                                board_copy.is_valid_position(block, row, col - 1)):
-                                moves.append((block, target_pos))
-                                placed = True
-                                col += 1
-                                break
-                
-                # If it's a vertical block
-                elif block.type == BlockType.VERTICAL:
-                    if block.letters[0] == letter:
-                        target_pos = (row, col)
-                        # Check if we have room below
-                        if (row + 1 < board_copy.ROWS and 
-                            board_copy.is_valid_position(block, row, col)):
-                            moves.append((block, target_pos))
-                            placed = True
-                            col += 1
-                            i += 1
-                            break
-                    elif block.letters[1] == letter:
-                        target_pos = (row - 1, col)  # Place it one row up
-                        # Check if we have room above
-                        if (row > 0 and 
-                            board_copy.is_valid_position(block, row - 1, col)):
-                            moves.append((block, target_pos))
-                            placed = True
-                            col += 1
-                            i += 1
-                            break
-                
-                # Single block
-                else:
-                    target_pos = (row, col)
-                    if board_copy.is_valid_position(block, row, col):
-                        moves.append((block, target_pos))
-                        placed = True
-                        col += 1
-                        i += 1
-                        break
-            
-            if not placed:
-                return None  # Couldn't place a block for this letter
-            
-            if i >= len(word):
-                break
-        
-        return moves if len(moves) > 0 else None
-    
-    def try_form_vertical_word(word: str, start_row: int, col: int, board_copy: WordBitesBoard) -> Optional[List[Tuple[Block, Tuple[int, int]]]]:
-        """Try to form a word vertically at the given position by moving blocks"""
-        moves = []
-        row = start_row
-        
-        # First check if we have enough space for the word
-        if start_row + len(word) > board_copy.ROWS:
-            return None
-        
-        # For each letter in the word
-        i = 0
-        while i < len(word):
-            letter = word[i]
-            # Find a block containing this letter that we haven't used yet
-            available_blocks = [b for b in letter_to_blocks.get(letter, []) 
-                              if not any(b == m[0] for m in moves)]
-            
-            if not available_blocks:
-                return None  # Can't form word - missing required letter
-                
-            # Try each available block
-            placed = False
-            for block in available_blocks:
-                target_pos = None
-                
-                # If it's a vertical block
-                if block.type == BlockType.VERTICAL:
-                    # If this is the first letter of the block
-                    if block.letters[0] == letter:
-                        # Check if we have room for the second letter and it matches
-                        if i + 1 < len(word) and block.letters[1] == word[i + 1]:
-                            target_pos = (row, col)
-                            # Check if both positions are valid
-                            if (row + 1 < board_copy.ROWS and 
-                                board_copy.is_valid_position(block, row, col)):
-                                moves.append((block, target_pos))
-                                placed = True
-                                i += 2  # Skip next letter since we used both letters
-                                row += 2  # Skip next position
-                                break
-                    # If this is the second letter of the block
-                    elif block.letters[1] == letter and i > 0 and block.letters[0] == word[i - 1]:
-                        # We can only use this if the previous letter matches and wasn't placed yet
-                        if not moves or moves[-1][0] != block:
-                            target_pos = (row - 1, col)  # Position block one space up
-                            if (row > 0 and 
-                                board_copy.is_valid_position(block, row - 1, col)):
-                                moves.append((block, target_pos))
-                                placed = True
-                                row += 1
-                                break
-                
-                # If it's a horizontal block
-                elif block.type == BlockType.HORIZONTAL:
-                    if block.letters[0] == letter:
-                        target_pos = (row, col)
-                        # Check if we have room to the right
-                        if (col + 1 < board_copy.COLS and 
-                            board_copy.is_valid_position(block, row, col)):
-                            moves.append((block, target_pos))
-                            placed = True
-                            row += 1
-                            i += 1
-                            break
-                    elif block.letters[1] == letter:
-                        target_pos = (row, col - 1)  # Place it one column left
-                        # Check if we have room to the left
-                        if (col > 0 and 
-                            board_copy.is_valid_position(block, row, col - 1)):
-                            moves.append((block, target_pos))
-                            placed = True
-                            row += 1
-                            i += 1
-                            break
-                
-                # Single block
-                else:
-                    target_pos = (row, col)
-                    if board_copy.is_valid_position(block, row, col):
-                        moves.append((block, target_pos))
-                        placed = True
-                        row += 1
-                        i += 1
-                        break
-            
-            if not placed:
-                return None  # Couldn't place a block for this letter
-            
-            if i >= len(word):
-                break
-        
-        return moves if len(moves) > 0 else None
-    
-    # First, try to find words VERTICALLY (prioritized since the grid is 9 rows tall)
-    # Try forming words vertically in each column
-    for col in range(board.COLS):
-        # Try each starting position in the column
-        for start_row in range(board.ROWS):
-            # Create a copy of the board for testing moves
-            board_copy = deepcopy(board)
-            
-            # Try each valid word
-            for word in valid_words:
-                # Skip words that are too short, too long to fit, or already found
-                if (len(word) < min_length or 
-                    start_row + len(word) > board.ROWS or
-                    word in found_words):  # Skip if we already found this word
-                    continue
-                
-                # Try to form this word vertically
-                moves = try_form_vertical_word(word, start_row, col, board_copy)
-                if moves:
-                    # Create a WordBitesMove object
-                    move = WordBitesMove(word, moves, is_vertical=True)  # Mark as vertical
-                    found_words.add(word)
-                    yield move
-    
-    # Then, try to find words horizontally
-    # Try forming words horizontally in each row
-    for row in range(board.ROWS):
-        # Try each starting position in the row
-        for start_col in range(board.COLS):
-            # Create a copy of the board for testing moves
-            board_copy = deepcopy(board)
-            
-            # Try each valid word
-            for word in valid_words:
-                # Skip words that are too short, too long to fit, or already found
-                if (len(word) < min_length or 
-                    start_col + len(word) > board.COLS or
-                    word in found_words):  # Skip if we already found this word
-                    continue
-                
-                # Try to form this word horizontally
-                moves = try_form_word(word, row, start_col, board_copy)
-                if moves:
-                    # Create a WordBitesMove object
-                    move = WordBitesMove(word, moves, is_vertical=False)  # Mark as horizontal
-                    found_words.add(word)
-                    yield move
+
+            word_length = len(word)
+            found_any = False
+            if word_length >= min_length and node.is_word and word not in found_words:
+                found_words.add(word)
+                found_any = True
+                yield WordBitesMove(word, moves.copy(), is_vertical=is_vertical)
+
+            remaining_slots = line_limit - cursor
+            if remaining_slots <= 0 or not node.children:
+                if not found_any:
+                    dead_states.add(state_key)
+                return found_any
+
+            min_needed = (
+                node.shortest_word_length_from_here
+                if word_length < min_length
+                else node.shortest_extension_length
+            )
+            if min_needed == INF or min_needed > remaining_slots:
+                if not found_any:
+                    dead_states.add(state_key)
+                return found_any
+
+            max_additional = min(remaining_slots, remaining_block_capacity(used_mask, is_vertical))
+            if word_length + max_additional < min_length:
+                if not found_any:
+                    dead_states.add(state_key)
+                return found_any
+
+            candidate_indices = tuple(_iter_candidate_block_indices(letter_masks, node, used_mask))
+            if not candidate_indices:
+                if not found_any:
+                    dead_states.add(state_key)
+                return found_any
+
+            for block_index in candidate_indices:
+                block_state = block_states[block_index]
+                for option in _iter_block_placements(
+                    block_state.block,
+                    node,
+                    is_vertical,
+                    fixed_index,
+                    cursor,
+                    rows,
+                    cols,
+                ):
+                    if occupied_mask & option.target_mask:
+                        continue
+                    moves.append((block_state.block, option.target_pos))
+                    child_found = yield from dfs(
+                        option.next_node,
+                        word + option.letters,
+                        cursor + len(option.letters),
+                        used_mask | (1 << block_index),
+                        occupied_mask | option.target_mask,
+                        moves,
+                    )
+                    found_any = found_any or child_found
+                    moves.pop()
+
+            if not found_any:
+                dead_states.add(state_key)
+            return found_any
+
+        yield from dfs(
+            lexicon.root,
+            "",
+            start_index,
+            0,
+            0,
+            [],
+        )
+
+    for col in range(cols):
+        for start_row in range(rows):
+            yield from search_line(col, start_row, rows, True)
+
+    for row in range(rows):
+        for start_col in range(cols):
+            yield from search_line(row, start_col, cols, False)

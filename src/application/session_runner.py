@@ -156,6 +156,7 @@ class GameSessionRunner:
         self.logger.info(distribution_label)
         for length, count in sorted(stats.length_distribution.items()):
             self.logger.info(f"{length} letters: {count} words")
+        self.logger.info(f"Total words: {sum(stats.length_distribution.values())}")
 
     def _expired(self, summary: SessionSummary) -> bool:
         if self._deadline is None:

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from src.application.session_runner import GameSessionRunner
-from src.domain.models import CapturedFrame, GameMode, SessionConfig, WindowBounds
+from src.domain.models import CapturedFrame, GameMode, SelectionStats, SessionConfig, WindowBounds
 
 
 class FakeLogger:
@@ -145,3 +145,34 @@ def test_session_runner_stops_when_time_expires_during_anagrams():
     assert result.summary.details["timed_out"] is True
     assert result.summary.words_found == len(input_controller.clicked_words)
     assert result.summary.words_found > 0
+
+
+def test_log_selection_stats_prints_total_words_after_distribution():
+    logger = FakeLogger()
+    runner = GameSessionRunner(
+        config=SessionConfig(),
+        window_service=FakeWindowService(),
+        screen_capture=FakeCapture(),
+        board_recognizer=FakeRecognizer(),
+        input_controller=FakeInput(),
+        clock=FakeClock(),
+        logger=logger,
+    )
+
+    runner._log_selection_stats(
+        SelectionStats(
+            total_possible_score=100,
+            target_score=None,
+            selected_score=100,
+            length_distribution={3: 2, 5: 4},
+        ),
+        "Word length distribution:",
+    )
+
+    info_messages = [message for level, message in logger.messages if level == "info"]
+
+    assert info_messages[-3:] == [
+        "3 letters: 2 words",
+        "5 letters: 4 words",
+        "Total words: 6",
+    ]
