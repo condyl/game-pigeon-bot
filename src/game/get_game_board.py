@@ -222,8 +222,10 @@ def process_cell(cell, row, col, cells_folder=None):
                                     cv2.THRESH_BINARY_INV, 15, 5),
     ]
     
-    best_result = None
-    max_confidence = 0
+    candidate_scores = {}
+    candidate_votes = {}
+    candidate_best_confidence = {}
+    saw_likely_i_ambiguity = False
     
     for idx, get_binary in enumerate(methods):
         binary = get_binary()
@@ -252,25 +254,30 @@ def process_cell(cell, row, col, cells_folder=None):
                     print(f"Warning: OCR returned multiple characters '{text}' at ({row},{col}), using only last character")
                     text = text[-1]
 
-                if confidence > max_confidence:
-                    max_confidence = confidence
-                    best_result = text
-
                 if likely_i and text in AMBIGUOUS_I_CHARS and confidence < 0.8:
-                    return 'I'
+                    saw_likely_i_ambiguity = True
 
-                if confidence > 0.8:
-                    return text
+                candidate_scores[text] = candidate_scores.get(text, 0.0) + confidence
+                candidate_votes[text] = candidate_votes.get(text, 0) + 1
+                candidate_best_confidence[text] = max(candidate_best_confidence.get(text, 0.0), confidence)
                 
         except Exception as e:
             print(f"Warning: OCR failed for cell ({row},{col}): {str(e)}")
             continue
     
-    if best_result:
-        if len(best_result) > 1:
-            print(f"Warning: Best OCR result has multiple characters '{best_result}' at ({row},{col}), using only last character")
-            best_result = best_result[-1]
-        if likely_i and best_result in AMBIGUOUS_I_CHARS:
+    if candidate_scores:
+        best_result = max(
+            candidate_scores,
+            key=lambda text: (
+                candidate_votes[text],
+                candidate_scores[text],
+                candidate_best_confidence[text],
+                text,
+            ),
+        )
+        if likely_i and best_result in AMBIGUOUS_I_CHARS and candidate_best_confidence[best_result] < 0.8:
+            return 'I'
+        if likely_i and saw_likely_i_ambiguity and candidate_best_confidence[best_result] < 0.8:
             return 'I'
         return best_result
     

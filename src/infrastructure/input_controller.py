@@ -7,6 +7,12 @@ from src.infrastructure.layout_mapper import LayoutMapper
 
 
 class QuartzInputController(InputController):
+    ANAGRAM_TAP_SETTLE = 0.01
+    ANAGRAM_LETTER_PRESS = 0.018
+    ANAGRAM_LETTER_GAP = 0.02
+    ANAGRAM_SUBMIT_PRESS = 0.03
+    ANAGRAM_SUBMIT_GAP = 0.08
+
     def __init__(self, window_service: WindowService, mapper: LayoutMapper, clock: Clock, logger: Logger):
         self.window_service = window_service
         self.mapper = mapper
@@ -63,12 +69,12 @@ class QuartzInputController(InputController):
                 self.logger.warning(f"Warning: Letter '{letter}' not found in remaining letters {remaining}")
                 continue
             x, y = self.mapper.get_anagram_position(letter_pos, mode, window)
-            self._tap(x, y)
-            self.clock.sleep(0.01)
+            self._tap(x, y, settle=self.ANAGRAM_TAP_SETTLE, hold=self.ANAGRAM_LETTER_PRESS)
+            self.clock.sleep(self.ANAGRAM_LETTER_GAP)
         enter_x = window.x + (window.width * 0.50)
         enter_y = window.y + (window.height * 0.60)
-        self._tap(enter_x, enter_y)
-        self.clock.sleep(0.01)
+        self._tap(enter_x, enter_y, settle=self.ANAGRAM_TAP_SETTLE, hold=self.ANAGRAM_SUBMIT_PRESS)
+        self.clock.sleep(self.ANAGRAM_SUBMIT_GAP)
 
     def execute_word_bites_moves(self, moves, board, deadline: float | None = None) -> int:
         return execute_word_bites_moves(moves, board, deadline=deadline)
@@ -98,7 +104,11 @@ class QuartzInputController(InputController):
         self.clock.sleep(pause)
         self._mouse_up(x, y)
 
-    def _tap(self, x: float, y: float) -> None:
+    def _tap(self, x: float, y: float, settle: float = 0.0, hold: float = 0.0) -> None:
         self._move(x, y)
+        if settle:
+            self.clock.sleep(settle)
         self._mouse_down(x, y)
+        if hold:
+            self.clock.sleep(hold)
         self._mouse_up(x, y)

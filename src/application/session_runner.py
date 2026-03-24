@@ -124,7 +124,6 @@ class GameSessionRunner:
             if processed % 10 == 0:
                 self.logger.info(f"Processed {processed}/{len(plan.words)} words...")
             self.input_controller.click_anagram_word(word, board, mode)
-            self.clock.sleep(0.01)
             processed += 1
 
         summary.words_found = processed

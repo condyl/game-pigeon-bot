@@ -28,7 +28,7 @@ class FakeLogger:
         return None
 
 
-def test_anagram_click_path_uses_fast_taps():
+def test_anagram_click_path_uses_paced_taps():
     clock = FakeClock()
     controller = QuartzInputController(FakeWindowService(), FakeMapper(), clock, FakeLogger())
     events = []
@@ -39,5 +39,5 @@ def test_anagram_click_path_uses_fast_taps():
 
     controller.click_anagram_word("CAT", [["C", "A", "T", "S", "E", "R"]], GameMode.ANAGRAM6)
 
-    assert clock.elapsed == 0.04
+    assert round(clock.elapsed, 3) == 0.264
     assert len(events) == 12
