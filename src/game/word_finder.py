@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 from src.config.config import WORD_LIST_PATH, WORD_SCORES
 from src.game.word_bites_board import Block, BlockType, WordBitesBoard
@@ -226,10 +226,6 @@ def _block_mask(block: Block, row: int, col: int, rows: int, cols: int) -> Optio
     return _cell_mask(row, col, cols) | _cell_mask(row + 1, col, cols)
 
 
-def _build_target_mask(block: Block, anchor: Tuple[int, int], rows: int, cols: int) -> Optional[int]:
-    return _block_mask(block, anchor[0], anchor[1], rows, cols)
-
-
 def _iter_candidate_block_indices(letter_masks: Dict[str, int], node: TrieNode, used_mask: int) -> Iterator[int]:
     candidate_mask = 0
     for letter in node.children:
@@ -250,67 +246,53 @@ def _iter_block_placements(
     rows: int,
     cols: int,
 ) -> Iterator[_PlacementOption]:
+    def placement_for(next_node: Optional[TrieNode], letters: str, anchor: Tuple[int, int]) -> Optional[_PlacementOption]:
+        if next_node is None:
+            return None
+        target_mask = _block_mask(block, anchor[0], anchor[1], rows, cols)
+        if target_mask is None:
+            return None
+        return _PlacementOption(next_node, letters, anchor, target_mask)
+
     if is_vertical:
         if block.type == BlockType.VERTICAL:
             first = node.children.get(block.letters[0])
             if first is not None:
                 second = first.children.get(block.letters[1])
-                if second is not None:
-                    anchor = (cursor, fixed_index)
-                    target_mask = _build_target_mask(block, anchor, rows, cols)
-                    if target_mask is not None:
-                        yield _PlacementOption(second, "".join(block.letters), anchor, target_mask)
+                placement = placement_for(second, "".join(block.letters), (cursor, fixed_index))
+                if placement is not None:
+                    yield placement
         elif block.type == BlockType.HORIZONTAL:
-            first = node.children.get(block.letters[0])
+            first = placement_for(node.children.get(block.letters[0]), block.letters[0], (cursor, fixed_index))
             if first is not None:
-                anchor = (cursor, fixed_index)
-                target_mask = _build_target_mask(block, anchor, rows, cols)
-                if target_mask is not None:
-                    yield _PlacementOption(first, block.letters[0], anchor, target_mask)
-            second = node.children.get(block.letters[1])
+                yield first
+            second = placement_for(node.children.get(block.letters[1]), block.letters[1], (cursor, fixed_index - 1))
             if second is not None:
-                anchor = (cursor, fixed_index - 1)
-                target_mask = _build_target_mask(block, anchor, rows, cols)
-                if target_mask is not None:
-                    yield _PlacementOption(second, block.letters[1], anchor, target_mask)
+                yield second
         else:
-            next_node = node.children.get(block.letters[0])
-            if next_node is not None:
-                anchor = (cursor, fixed_index)
-                target_mask = _build_target_mask(block, anchor, rows, cols)
-                if target_mask is not None:
-                    yield _PlacementOption(next_node, block.letters[0], anchor, target_mask)
+            placement = placement_for(node.children.get(block.letters[0]), block.letters[0], (cursor, fixed_index))
+            if placement is not None:
+                yield placement
         return
 
     if block.type == BlockType.HORIZONTAL:
         first = node.children.get(block.letters[0])
         if first is not None:
             second = first.children.get(block.letters[1])
-            if second is not None:
-                anchor = (fixed_index, cursor)
-                target_mask = _build_target_mask(block, anchor, rows, cols)
-                if target_mask is not None:
-                    yield _PlacementOption(second, "".join(block.letters), anchor, target_mask)
+            placement = placement_for(second, "".join(block.letters), (fixed_index, cursor))
+            if placement is not None:
+                yield placement
     elif block.type == BlockType.VERTICAL:
-        first = node.children.get(block.letters[0])
+        first = placement_for(node.children.get(block.letters[0]), block.letters[0], (fixed_index, cursor))
         if first is not None:
-            anchor = (fixed_index, cursor)
-            target_mask = _build_target_mask(block, anchor, rows, cols)
-            if target_mask is not None:
-                yield _PlacementOption(first, block.letters[0], anchor, target_mask)
-        second = node.children.get(block.letters[1])
+            yield first
+        second = placement_for(node.children.get(block.letters[1]), block.letters[1], (fixed_index - 1, cursor))
         if second is not None:
-            anchor = (fixed_index - 1, cursor)
-            target_mask = _build_target_mask(block, anchor, rows, cols)
-            if target_mask is not None:
-                yield _PlacementOption(second, block.letters[1], anchor, target_mask)
+            yield second
     else:
-        next_node = node.children.get(block.letters[0])
-        if next_node is not None:
-            anchor = (fixed_index, cursor)
-            target_mask = _build_target_mask(block, anchor, rows, cols)
-            if target_mask is not None:
-                yield _PlacementOption(next_node, block.letters[0], anchor, target_mask)
+        placement = placement_for(node.children.get(block.letters[0]), block.letters[0], (fixed_index, cursor))
+        if placement is not None:
+            yield placement
 
 def are_words_related(word1: str, word2: str) -> bool:
     """
