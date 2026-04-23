@@ -1,6 +1,6 @@
-# Echo
+# Game Pidgeon Bot
 
-Echo is a Python bot that automatically solves word games in Game Pigeon. Supports Word Hunt, Anagrams, and Word Bites.
+Python bot that automatically solves word games in Game Pigeon. Supports Word Hunt, Anagrams, and Word Bites.
 
 <img width="292" alt="image" src="https://github.com/user-attachments/assets/235b1f25-21ab-4823-91d9-7d27b928cddf" />
 <img width="297" alt="image" src="https://github.com/user-attachments/assets/ee912181-bda6-47f2-9913-1037050f2d0a" />
@@ -17,8 +17,8 @@ Echo is a Python bot that automatically solves word games in Game Pigeon. Suppor
 
 1. Clone and install dependencies:
 ```sh
-git clone https://github.com/condyl/echo.git
-cd game-pigeon-winner
+git clone https://github.com/condyl/game-pidgeon-bot.git
+cd game-pigeon-bot
 pip install -r requirements.txt
 ```
 
