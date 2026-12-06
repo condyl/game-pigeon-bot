@@ -37,6 +37,6 @@ WORD_SCORES = {
     16: 5400
 }
 
-WORD_LIST_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'word_lists/collins-word-list-2019-filtered.txt')
+WORD_LIST_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'word_lists/english.txt')
 
 DEBUG_DIR = 'debug'
