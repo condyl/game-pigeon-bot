@@ -1,4 +1,5 @@
 import time
+from functools import partial
 from typing import List, Tuple
 
 import cv2
@@ -123,112 +124,56 @@ def get_anagram_letter_position(x: int, y: int, game_version: str) -> Tuple[int,
 
     return (int(screen_x), int(screen_y))
 
-def get_word_bites_position(row: int, col: int) -> Tuple[int, int]:
-    """
-    Convert Word Bites board coordinates to screen coordinates.
-    Note: Input coordinates are (row, col) format where:
-    - row: vertical position (0 at top, increasing downward)
-    - col: horizontal position (0 at left, increasing rightward)
-    """
-    window = find_iphone_window()
-    if not window:
-        raise Exception("iPhone window not found")
-
-    width = window['width']
-    height = window['height']
-
-    start_y = int(height * 0.36)
-    end_y = int(height * 0.85)
-    start_x = int(width * 0.02)
-    end_x = int(width * 0.98)
-
-    board_width = end_x - start_x
-    board_height = end_y - start_y
-
-    cell_width = board_width / WordBitesBoard.COLS
-    cell_height = board_height / WordBitesBoard.ROWS
-
-    screen_x = window['x'] + start_x + (cell_width * col) + (cell_width / 2)
-    screen_y = window['y'] + start_y + (cell_height * row) + (cell_height / 2)
-
-    max_x = window['x'] + end_x - (cell_width / 4)
-    screen_x = min(screen_x, max_x)
-
-    return (int(screen_x), int(screen_y))
-
-def move_word_bites_block(block: Block, target_row: int, target_col: int, board: WordBitesBoard) -> bool:
-    """
-    Move a Word Bites block from its current position to a target position.
-    Returns True if successful, False otherwise.
-    """
+def move_word_bites_block(
+    block: Block, target_row: int, target_col: int, board: WordBitesBoard, *, drag_block=None
+) -> bool:
+    """Move a block with the supplied window-targeted drag."""
     from_row, from_col = block.position
-
-    try:
-        actual_block = board.get_block_at(from_row, from_col)
-        if actual_block != block:
-            found = False
-            for r in range(board.ROWS):
-                for c in range(board.COLS):
-                    check_block = board.get_block_at(r, c)
-                    if check_block and check_block.letters == block.letters and check_block.type == block.type:
-                        block = check_block
-                        from_row, from_col = r, c
-                        found = True
-                        break
-                if found:
+    actual_block = board.get_block_at(from_row, from_col)
+    if actual_block != block:
+        found = False
+        for r in range(board.ROWS):
+            for c in range(board.COLS):
+                check_block = board.get_block_at(r, c)
+                if check_block and check_block.letters == block.letters and check_block.type == block.type:
+                    block = check_block
+                    from_row, from_col = r, c
+                    found = True
                     break
-            
-            if not found:
-                return False
+            if found:
+                break
 
-        if block.type == BlockType.VERTICAL:
-            if target_row + 1 >= board.ROWS:
-                target_row -= 1
-            if not (0 <= target_row + 1 < board.ROWS):
-                return False
-            for r in [target_row, target_row + 1]:
-                existing = board.get_block_at(r, target_col)
-                if existing and existing != block:
-                    return False
-        elif block.type == BlockType.HORIZONTAL:
-            if target_col + 1 >= board.COLS:
-                target_col -= 1
-            if not (0 <= target_col + 1 < board.COLS):
-                return False
-            for c in [target_col, target_col + 1]:
-                existing = board.get_block_at(target_row, c)
-                if existing and existing != block:
-                    return False
-
-        start_x, start_y = get_word_bites_position(from_row, from_col)
-        end_x, end_y = get_word_bites_position(target_row, target_col)
-
-        try:
-            move = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (start_x, start_y), 0)
-            Quartz.CGEventPost(Quartz.kCGHIDEventTap, move)
-
-            down = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDown, (start_x, start_y), 0)
-            Quartz.CGEventPost(Quartz.kCGHIDEventTap, down)
-            time.sleep(0.001)
-
-            drag = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDragged, (end_x, end_y), 0)
-            Quartz.CGEventPost(Quartz.kCGHIDEventTap, drag)
-            time.sleep(0.001)
-
-            up = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseUp, (end_x, end_y), 0)
-            Quartz.CGEventPost(Quartz.kCGHIDEventTap, up)
-
-            board.move_block(from_row, from_col, target_row, target_col)
-
-            return True
-        except Exception as e:
-            print(f"Error moving block: {str(e)}")
+        if not found:
             return False
-    except Exception as e:
-        print(f"Error in move_word_bites_block: {str(e)}")
-        return False
 
-def execute_word_bites_move(move: WordBitesMove, board: WordBitesBoard, preserve_word: bool = False) -> bool:
+    if block.type == BlockType.VERTICAL:
+        if target_row + 1 >= board.ROWS:
+            target_row -= 1
+        if not (0 <= target_row + 1 < board.ROWS):
+            return False
+        for r in [target_row, target_row + 1]:
+            existing = board.get_block_at(r, target_col)
+            if existing and existing != block:
+                return False
+    elif block.type == BlockType.HORIZONTAL:
+        if target_col + 1 >= board.COLS:
+            target_col -= 1
+        if not (0 <= target_col + 1 < board.COLS):
+            return False
+        for c in [target_col, target_col + 1]:
+            existing = board.get_block_at(target_row, c)
+            if existing and existing != block:
+                return False
+
+    if drag_block is None:
+        raise RuntimeError("Word Bites needs a window-targeted drag")
+    drag_block((from_row, from_col), (target_row, target_col))
+    return board.move_block(from_row, from_col, target_row, target_col)
+
+
+def execute_word_bites_move(
+    move: WordBitesMove, board: WordBitesBoard, preserve_word: bool = False, *, move_block
+) -> bool:
     """
     Execute a Word Bites move by moving all required blocks into position.
     Args:
@@ -345,13 +290,13 @@ def execute_word_bites_move(move: WordBitesMove, board: WordBitesBoard, preserve
                 break
 
         if temp_pos:
-            if move_word_bites_block(block, temp_pos[0], temp_pos[1], board):
+            if move_block(block, temp_pos[0], temp_pos[1], board):
                 temp_positions[block] = orig_pos
             else:
-                restore_blocks(original_positions, board)
+                restore_blocks(original_positions, board, move_block)
                 return False
         else:
-            restore_blocks(original_positions, board)
+            restore_blocks(original_positions, board, move_block)
             return False
 
     sorted_moves = sorted(updated_block_moves, key=lambda x: (x[1][0], x[1][1]))
@@ -361,18 +306,18 @@ def execute_word_bites_move(move: WordBitesMove, board: WordBitesBoard, preserve
         if block.position == target_pos:
             continue
 
-        if not move_word_bites_block(block, target_pos[0], target_pos[1], board):
+        if not move_block(block, target_pos[0], target_pos[1], board):
             success = False
             break
 
     if not success:
-        restore_blocks(original_positions, board)
+        restore_blocks(original_positions, board, move_block)
     elif not preserve_word:
         time.sleep(0.02)
 
     return success
 
-def restore_blocks(original_positions: dict, board: WordBitesBoard) -> None:
+def restore_blocks(original_positions: dict, board: WordBitesBoard, move_block) -> None:
     """Helper function to restore blocks to their original positions"""
     blocks_to_restore = sorted(original_positions.items(), 
                              key=lambda x: (-x[1][0], -x[1][1]))
@@ -407,7 +352,7 @@ def restore_blocks(original_positions: dict, board: WordBitesBoard) -> None:
 
         moved_blocks.add(current_block)
 
-        move_word_bites_block(current_block, orig_pos[0], orig_pos[1], board)
+        move_block(current_block, orig_pos[0], orig_pos[1], board)
         time.sleep(0.005)
 
 def execute_word_bites_moves(
@@ -415,7 +360,12 @@ def execute_word_bites_moves(
     board: WordBitesBoard,
     deadline: float | None = None,
     time_provider=time.time,
+    *,
+    drag_block=None,
 ) -> int:
+    move_block = move_word_bites_block
+    if drag_block is not None:
+        move_block = partial(move_block, drag_block=drag_block)
     words_formed = 0
     last_word = None
     last_word_blocks = {}
@@ -436,15 +386,15 @@ def execute_word_bites_moves(
                 ]
                 if modified_block_moves:
                     modified_move = WordBitesMove(move.word, modified_block_moves, move.score, move.is_vertical)
-                    success = execute_word_bites_move(modified_move, board, True)
+                    success = execute_word_bites_move(modified_move, board, True, move_block=move_block)
                 else:
-                    success = execute_word_bites_move(move, board, True)
+                    success = execute_word_bites_move(move, board, True, move_block=move_block)
             elif last_word.startswith(move.word):
                 success = True
             else:
-                success = execute_word_bites_move(move, board, True)
+                success = execute_word_bites_move(move, board, True, move_block=move_block)
         else:
-            success = execute_word_bites_move(move, board, True)
+            success = execute_word_bites_move(move, board, True, move_block=move_block)
 
         if success:
             words_formed += 1

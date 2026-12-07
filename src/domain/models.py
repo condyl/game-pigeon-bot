@@ -43,6 +43,8 @@ class WindowBounds:
     y: int
     width: int
     height: int
+    pid: int | None = None
+    window_id: int | None = None
 
 
 @dataclass(frozen=True)
