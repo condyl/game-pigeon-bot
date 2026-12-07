@@ -22,7 +22,6 @@ class GameSessionRunner:
         start_time = self.clock.now()
         gameplay_start = start_time
         try:
-            self.logger.info("Using CPU. Note: This module is much faster with a GPU.")
             self.logger.info(
                 "Debug screenshots enabled" if self.config.save_debug_screenshots else "Debug screenshots disabled"
             )
@@ -63,7 +62,6 @@ class GameSessionRunner:
             if window is None:
                 return self._failure(summary, gameplay_start, "Could not refresh iPhone window before board capture")
 
-            self.input_controller.move_pointer_away(window)
             self.clock.sleep(0.1)
             board_frame = self.screen_capture.capture_frame(window, mode)
             board = self.board_recognizer.recognize_board(mode, board_frame, self.config.save_debug_screenshots)

@@ -1,9 +1,8 @@
-import Quartz
-
 from src.application.interfaces import Clock, InputController, Logger, WindowService
 from src.domain.models import GameMode, WindowBounds
 from src.game.word_drawer import execute_word_bites_moves
 from src.infrastructure.layout_mapper import LayoutMapper
+from src.infrastructure.window_gesture import WindowGesture
 
 
 class QuartzInputController(InputController):
@@ -18,18 +17,15 @@ class QuartzInputController(InputController):
         self.mapper = mapper
         self.clock = clock
         self.logger = logger
-
-    def move_pointer_away(self, window: WindowBounds) -> None:
-        target_y = window.y + (window.height * 0.35)
-        target_x = window.x + (window.width * 0.5)
-        move = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (target_x, target_y), 0)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, move)
+        self._gesture: WindowGesture | None = None
 
     def press_start(self, window: WindowBounds) -> bool:
-        target_x = window.x + (window.width / 2)
+        if window.pid is None or window.window_id is None:
+            raise RuntimeError("iPhone Mirroring window identity is required for background input")
+        gesture = WindowGesture(window.pid, window.window_id)
+        self._gesture = gesture
         for y_ratio in [0.66, 0.70, 0.74, 0.62, 0.66, 0.70]:
-            target_y = window.y + (window.height * y_ratio)
-            self._click(target_x, target_y, pause=0.08)
+            gesture.click((window.width / 2, window.height * y_ratio))
             self.clock.sleep(0.12)
         return True
 
@@ -37,19 +33,10 @@ class QuartzInputController(InputController):
         if not path:
             return
         window = self._require_window()
-        start_x, start_y = self.mapper.get_word_hunt_position(path[0][0], path[0][1], mode, window)
-        screen_x, screen_y = start_x, start_y
-        self._move(start_x, start_y)
-        self._mouse_down(start_x, start_y)
-        try:
-            for row, col in path[1:]:
-                screen_x, screen_y = self.mapper.get_word_hunt_position(row, col, mode, window)
-                drag = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDragged, (screen_x, screen_y), 0)
-                Quartz.CGEventPost(Quartz.kCGHIDEventTap, drag)
-                self.clock.sleep(0.02)
-        finally:
-            self._mouse_up(screen_x, screen_y)
-            self.clock.sleep(0.02)
+        positions = (self.mapper.get_word_hunt_position(row, col, mode, window) for row, col in path)
+        gesture = self._require_gesture()
+        gesture.swipe([self._to_local(gesture, x, y) for x, y in positions])
+        self.clock.sleep(0.02)
 
     def click_anagram_word(self, word: str, board: list[list[str]], mode: GameMode) -> None:
         if not word:
@@ -77,7 +64,16 @@ class QuartzInputController(InputController):
         self.clock.sleep(self.ANAGRAM_SUBMIT_GAP)
 
     def execute_word_bites_moves(self, moves, board, deadline: float | None = None) -> int:
-        return execute_word_bites_moves(moves, board, deadline=deadline)
+        window = self._require_window()
+        gesture = self._require_gesture()
+
+        def drag_block(start, end):
+            positions = (self.mapper.get_word_bites_position(row, col, window) for row, col in (start, end))
+            gesture.swipe([self._to_local(gesture, x, y) for x, y in positions])
+
+        return execute_word_bites_moves(
+            moves, board, deadline=deadline, time_provider=self.clock.now, drag_block=drag_block
+        )
 
     def _require_window(self) -> WindowBounds:
         window = self.window_service.refresh(force_refresh=False)
@@ -85,30 +81,35 @@ class QuartzInputController(InputController):
             raise RuntimeError("iPhone window not found")
         return window
 
+    def _require_gesture(self) -> WindowGesture:
+        if self._gesture is None:
+            raise RuntimeError("Background input was not initialized")
+        return self._gesture
+
+    @staticmethod
+    def _to_local(gesture: WindowGesture, x: float, y: float) -> tuple[float, float]:
+        left, top, _, _ = gesture.bounds
+        return x - left, y - top
+
     def _move(self, x: float, y: float) -> None:
-        move = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x, y), 0)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, move)
+        gesture = self._require_gesture()
+        gesture.move(self._to_local(gesture, x, y))
 
     def _mouse_down(self, x: float, y: float) -> None:
-        down = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDown, (x, y), 0)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, down)
+        gesture = self._require_gesture()
+        gesture.mouse_down(self._to_local(gesture, x, y))
 
     def _mouse_up(self, x: float, y: float) -> None:
-        up = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseUp, (x, y), 0)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, up)
-
-    def _click(self, x: float, y: float, pause: float = 0.08) -> None:
-        self._move(x, y)
-        self.clock.sleep(0.15)
-        self._mouse_down(x, y)
-        self.clock.sleep(pause)
-        self._mouse_up(x, y)
+        gesture = self._require_gesture()
+        gesture.mouse_up(self._to_local(gesture, x, y))
 
     def _tap(self, x: float, y: float, settle: float = 0.0, hold: float = 0.0) -> None:
         self._move(x, y)
         if settle:
             self.clock.sleep(settle)
         self._mouse_down(x, y)
-        if hold:
-            self.clock.sleep(hold)
-        self._mouse_up(x, y)
+        try:
+            if hold:
+                self.clock.sleep(hold)
+        finally:
+            self._mouse_up(x, y)

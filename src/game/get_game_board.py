@@ -16,7 +16,7 @@ from src.game.word_bites_board import Block, BlockType, WordBitesBoard
 from src.utils.debug import ensure_debug_dir
 from src.utils.window import find_iphone_window
 
-READER = easyocr.Reader(['en'], gpu=False)
+READER = easyocr.Reader(['en'], gpu=True, verbose=False)
 AMBIGUOUS_I_CHARS = {"M", "V", "W", "U", "L"}
 
 
